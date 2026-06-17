@@ -1,6 +1,38 @@
-.idea
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
 
-# virtualenv
-.venv
+# Virtual Environment
 venv/
+env/
 ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Environment variables（排除 .env 但保留 .env.example）
+.env
+.env.development
+.env.production
+
+# Logs
+*.log
+logs/
+
+# Database
+*.db
+*.sqlite3
+
+# Distribution
+dist/
+build/
+*.egg-info/
+
+# Temp files
+*.tmp
+*.temp

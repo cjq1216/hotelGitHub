@@ -1,118 +1,310 @@
--- MySQL dump 10.14  Distrib 5.5.44-MariaDB, for Linux (x86_64)
---
--- Host: localhost    Database: hotel
--- ------------------------------------------------------
--- Server version	5.5.44-MariaDB
+/*
+ Navicat Premium Dump SQL
 
-/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
-/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
-/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
-/*!40101 SET NAMES utf8 */;
-/*!40103 SET @OLD_TIME_ZONE=@@TIME_ZONE */;
-/*!40103 SET TIME_ZONE='+00:00' */;
-/*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;
-/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;
-/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
-/*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
+ Source Server         : cjq腾讯云-MySQL
+ Source Server Type    : MySQL
+ Source Server Version : 80045 (8.0.45)
+ Source Host           : 162.14.107.126:3307
+ Source Schema         : hotel
 
---
--- Table structure for table `config`
---
+ Target Server Type    : MySQL
+ Target Server Version : 80045 (8.0.45)
+ File Encoding         : 65001
 
+ Date: 17/06/2026 15:55:33
+*/
+
+SET NAMES utf8mb4;
+SET FOREIGN_KEY_CHECKS = 0;
+
+-- ----------------------------
+-- Table structure for config
+-- ----------------------------
 DROP TABLE IF EXISTS `config`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `config` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `key` varchar(30) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `value` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
-/*!40101 SET character_set_client = @saved_cs_client */;
+CREATE TABLE `config`  (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `key` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `value` int NULL DEFAULT NULL,
+  PRIMARY KEY (`id`) USING BTREE
+) ENGINE = InnoDB AUTO_INCREMENT = 2 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
---
--- Table structure for table `hotel`
---
+-- ----------------------------
+-- Records of config
+-- ----------------------------
+INSERT INTO `config` VALUES (1, 'ban', 0);
 
+-- ----------------------------
+-- Table structure for hotel
+-- ----------------------------
 DROP TABLE IF EXISTS `hotel`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `hotel` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `block` varchar(20) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `room` int(11) DEFAULT NULL,
-  `check` tinyint(1) DEFAULT NULL,
-  `clean` tinyint(1) DEFAULT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=182 DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
-/*!40101 SET character_set_client = @saved_cs_client */;
+CREATE TABLE `hotel`  (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `block` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `room` int NULL DEFAULT NULL,
+  `check` tinyint(1) NULL DEFAULT NULL,
+  `clean` tinyint(1) NULL DEFAULT NULL,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE
+) ENGINE = InnoDB AUTO_INCREMENT = 182 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
---
--- Table structure for table `notice`
---
+-- ----------------------------
+-- Records of hotel
+-- ----------------------------
+INSERT INTO `hotel` VALUES (1, 'A', 102, 0, 1, '2026-06-17 13:46:29', '2026-06-17 15:49:04');
+INSERT INTO `hotel` VALUES (2, 'A', 103, 0, 0, '2026-06-17 13:46:29', '2026-06-17 14:21:40');
+INSERT INTO `hotel` VALUES (3, 'A', 104, 1, 1, '2026-06-17 13:46:29', '2026-06-17 15:03:26');
+INSERT INTO `hotel` VALUES (4, 'A', 105, 1, 0, '2026-06-17 13:46:29', '2026-06-17 15:47:56');
+INSERT INTO `hotel` VALUES (5, 'A', 106, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (6, 'A', 107, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (7, 'A', 108, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (8, 'A', 109, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (9, 'A', 110, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (10, 'A', 111, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (11, 'A', 112, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (12, 'A', 113, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (13, 'A', 114, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (14, 'A', 115, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (15, 'A', 116, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (16, 'A', 201, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (17, 'A', 202, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (18, 'A', 203, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (19, 'A', 204, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (20, 'A', 205, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (21, 'A', 206, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (22, 'A', 207, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (23, 'A', 208, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (24, 'A', 209, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (25, 'A', 210, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (26, 'A', 211, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (27, 'A', 212, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (28, 'A', 213, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (29, 'A', 214, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (30, 'A', 215, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (31, 'A', 216, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (32, 'A', 301, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (33, 'A', 302, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (34, 'A', 303, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (35, 'A', 304, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (36, 'A', 305, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (37, 'A', 306, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (38, 'A', 307, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (39, 'A', 308, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (40, 'A', 309, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (41, 'A', 310, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (42, 'A', 311, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (43, 'A', 312, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (44, 'A', 313, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (45, 'A', 314, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (46, 'A', 315, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (47, 'A', 316, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (48, 'A', 317, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (49, 'A', 318, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (50, 'A', 319, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (51, 'A', 320, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (52, 'A', 321, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (53, 'A', 322, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (54, 'A', 323, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (55, 'A', 324, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (56, 'B', 101, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (57, 'B', 102, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (58, 'B', 103, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (59, 'B', 104, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (60, 'B', 105, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (61, 'B', 106, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (62, 'B', 107, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (63, 'B', 108, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (64, 'B', 109, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (65, 'B', 110, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (66, 'B', 111, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (67, 'B', 112, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (68, 'B', 113, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (69, 'B', 114, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (70, 'B', 115, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (71, 'B', 116, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (72, 'B', 117, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (73, 'B', 118, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (74, 'B', 119, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (75, 'B', 120, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (76, 'B', 121, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (77, 'B', 201, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (78, 'B', 202, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (79, 'B', 203, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (80, 'B', 204, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (81, 'B', 205, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (82, 'B', 206, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (83, 'B', 207, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (84, 'B', 208, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (85, 'B', 209, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (86, 'B', 210, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (87, 'B', 211, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (88, 'B', 212, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (89, 'B', 213, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (90, 'B', 214, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (91, 'B', 215, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (92, 'B', 216, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (93, 'B', 217, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (94, 'B', 218, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (95, 'B', 219, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (96, 'B', 220, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (97, 'B', 221, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (98, 'B', 301, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (99, 'B', 302, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (100, 'B', 303, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (101, 'B', 304, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (102, 'B', 305, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (103, 'B', 306, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (104, 'B', 307, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (105, 'B', 308, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (106, 'B', 309, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (107, 'B', 310, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (108, 'B', 311, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (109, 'B', 312, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (110, 'B', 313, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (111, 'B', 314, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (112, 'B', 315, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (113, 'B', 316, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (114, 'B', 317, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (115, 'B', 318, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (116, 'B', 319, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (117, 'B', 320, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (118, 'B', 321, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (119, 'C', 101, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (120, 'C', 102, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (121, 'C', 103, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (122, 'C', 104, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (123, 'C', 105, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (124, 'C', 106, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (125, 'C', 107, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (126, 'C', 108, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (127, 'C', 109, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (128, 'C', 110, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (129, 'C', 111, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (130, 'C', 112, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (131, 'C', 113, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (132, 'C', 114, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (133, 'C', 115, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (134, 'C', 116, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (135, 'C', 117, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (136, 'C', 118, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (137, 'C', 119, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (138, 'C', 120, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (139, 'C', 121, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (140, 'C', 201, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (141, 'C', 202, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (142, 'C', 203, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (143, 'C', 204, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (144, 'C', 205, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (145, 'C', 206, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (146, 'C', 207, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (147, 'C', 208, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (148, 'C', 209, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (149, 'C', 210, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (150, 'C', 211, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (151, 'C', 212, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (152, 'C', 213, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (153, 'C', 214, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (154, 'C', 215, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (155, 'C', 216, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (156, 'C', 217, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (157, 'C', 218, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (158, 'C', 219, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (159, 'C', 220, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (160, 'C', 221, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (161, 'C', 301, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (162, 'C', 302, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (163, 'C', 303, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (164, 'C', 304, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (165, 'C', 305, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (166, 'C', 306, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (167, 'C', 307, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (168, 'C', 308, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (169, 'C', 309, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (170, 'C', 310, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (171, 'C', 311, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (172, 'C', 312, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (173, 'C', 313, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (174, 'C', 314, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (175, 'C', 315, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (176, 'C', 316, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (177, 'C', 317, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (178, 'C', 318, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (179, 'C', 319, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (180, 'C', 320, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
+INSERT INTO `hotel` VALUES (181, 'C', 321, 0, 1, '2026-06-17 13:46:29', '2026-06-17 13:46:31');
 
+-- ----------------------------
+-- Table structure for notice
+-- ----------------------------
 DROP TABLE IF EXISTS `notice`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `notice` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `title` varchar(30) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `content` varchar(320) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `time` datetime DEFAULT NULL,
-  `type` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
-/*!40101 SET character_set_client = @saved_cs_client */;
+CREATE TABLE `notice`  (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `title` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `content` varchar(320) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `time` datetime NULL DEFAULT NULL,
+  `type` int NULL DEFAULT NULL,
+  PRIMARY KEY (`id`) USING BTREE
+) ENGINE = InnoDB AUTO_INCREMENT = 5 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
---
--- Table structure for table `service`
---
+-- ----------------------------
+-- Records of notice
+-- ----------------------------
+INSERT INTO `notice` VALUES (3, '客人公共1', '发多少会计法噶看来是', '2026-06-17 15:44:50', 0);
+INSERT INTO `notice` VALUES (4, '内部公共1', '阿帆电力科技两个', '2026-06-17 15:45:05', 1);
 
+-- ----------------------------
+-- Table structure for service
+-- ----------------------------
 DROP TABLE IF EXISTS `service`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `service` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `content` varchar(120) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `type` int(11) DEFAULT NULL,
-  `hotel_id` int(11) DEFAULT NULL,
-  `finish` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `hotel_id` (`hotel_id`),
-  CONSTRAINT `service_ibfk_1` FOREIGN KEY (`hotel_id`) REFERENCES `hotel` (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
-/*!40101 SET character_set_client = @saved_cs_client */;
+CREATE TABLE `service`  (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `content` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `type` int NULL DEFAULT NULL,
+  `hotel_id` int NULL DEFAULT NULL,
+  `finish` int NULL DEFAULT 0,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  `completed_at` datetime NULL DEFAULT NULL,
+  PRIMARY KEY (`id`) USING BTREE,
+  INDEX `hotel_id`(`hotel_id` ASC) USING BTREE,
+  CONSTRAINT `service_ibfk_1` FOREIGN KEY (`hotel_id`) REFERENCES `hotel` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE = InnoDB AUTO_INCREMENT = 6 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
---
--- Table structure for table `user`
---
+-- ----------------------------
+-- Records of service
+-- ----------------------------
+INSERT INTO `service` VALUES (1, '测试清洁服务', 1, 1, 2, '2026-06-17 13:51:22', '2026-06-17 13:51:22');
+INSERT INTO `service` VALUES (2, '啊啊啊', 1, 2, 2, '2026-06-17 13:53:07', '2026-06-17 14:21:40');
+INSERT INTO `service` VALUES (3, '测试清洁', 1, 2, 2, '2026-06-17 14:21:39', NULL);
+INSERT INTO `service` VALUES (4, '救救我', 2, 4, 0, '2026-06-17 15:47:49', NULL);
+INSERT INTO `service` VALUES (5, '扫地', 1, 4, 0, '2026-06-17 15:47:56', NULL);
 
+-- ----------------------------
+-- Table structure for user
+-- ----------------------------
 DROP TABLE IF EXISTS `user`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `user` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `name` varchar(15) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `id_card` varchar(20) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `phone` int(11) DEFAULT NULL,
-  `password` varchar(32) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `group_number` int(11) DEFAULT NULL,
-  `role` int(11) DEFAULT NULL,
-  `hotel_id` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `id_card` (`id_card`),
-  KEY `hotel_id` (`hotel_id`),
-  CONSTRAINT `user_ibfk_1` FOREIGN KEY (`hotel_id`) REFERENCES `hotel` (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=38 DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
-/*!40101 SET character_set_client = @saved_cs_client */;
-/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
+CREATE TABLE `user`  (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `name` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `id_card` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `phone` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `password` varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `group_number` int NULL DEFAULT NULL,
+  `role` int NULL DEFAULT NULL,
+  `hotel_id` int NULL DEFAULT NULL,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `id_card`(`id_card` ASC) USING BTREE,
+  INDEX `hotel_id`(`hotel_id` ASC) USING BTREE,
+  CONSTRAINT `user_ibfk_1` FOREIGN KEY (`hotel_id`) REFERENCES `hotel` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE = InnoDB AUTO_INCREMENT = 16 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
-/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;
-/*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;
-/*!40014 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS */;
-/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
-/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
-/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
-/*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
+-- ----------------------------
+-- Records of user
+-- ----------------------------
+INSERT INTO `user` VALUES (1, NULL, 'admin', NULL, 'scrypt:32768:8:1$0FGvoAnI2Xhcm8PA$19286c958c1735d46b0013636cce27a9c778a15a391e0381c1d1b7f0c5b158dad3ecf4f6512ff28f7ecc573ca48816ed549801ca38fceec3b143631cc50ef5aa', NULL, 10, NULL, '2026-06-17 13:46:18');
+INSERT INTO `user` VALUES (12, '老王', '19951216', '10086', 'scrypt:32768:8:1$tg9eY7wzf8Whfokh$d56090a4ada475e20aed6b4c4c26a520a06a52e0f57b39197b318f4e375f1fbf3cf4d2ca64cb664f530a62e1952864972c806c1ad9d77e152a077061e8023668', 1, 0, 3, '2026-06-17 15:03:17');
+INSERT INTO `user` VALUES (13, '医生', '20010101', '10010', 'scrypt:32768:8:1$Cte931t3VxbnCkKS$b44700b447981db3a819213f2ac163ba766d09f3958175d44a9101b396d0ae0a99867adfa00976bad2379ca25e3645fdea32815dbe365ffa4d37a6c626b9271f', NULL, 2, NULL, '2026-06-17 15:34:58');
+INSERT INTO `user` VALUES (14, '清洁', '20010102', '10000', 'scrypt:32768:8:1$NayoVVwLnkjIZvCU$9d81ce3dd087cdf913adc7c91605e7ad98d98457ea8cb6c5f7e19997771d8a90c1ac00b10886fc73a551fe4cdb1cb32be940b7637e4f2fec2a9af3df6f6f1348', NULL, 1, NULL, '2026-06-17 15:35:44');
+INSERT INTO `user` VALUES (15, '圈圈', '19920726', '9725', 'scrypt:32768:8:1$NayoVVwLnkjIZvCU$9d81ce3dd087cdf913adc7c91605e7ad98d98457ea8cb6c5f7e19997771d8a90c1ac00b10886fc73a551fe4cdb1cb32be940b7637e4f2fec2a9af3df6f6f1348', NULL, 0, 4, '2026-06-17 15:36:41');
 
--- Dump completed on 2016-12-23 10:45:08
+SET FOREIGN_KEY_CHECKS = 1;

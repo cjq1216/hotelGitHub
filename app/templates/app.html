@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+
+{% block title %}酒店管理系统{% endblock %}
+
+{% block body %}
+<div id="app">
+    <div v-if="store.loading" class="min-h-screen flex items-center justify-center bg-gray-50">
+        <div class="text-center">
+            <div class="inline-block w-12 h-12 border-4 border-primary-500 border-t-transparent rounded-full animate-spin"></div>
+            <p class="mt-4 text-gray-600">加载中...</p>
+        </div>
+    </div>
+    <router-view v-else></router-view>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/api.js') }}"></script>
+<script src="{{ url_for('static', filename='js/store.js') }}"></script>
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+{% endblock %}

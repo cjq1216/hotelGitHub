@@ -21,11 +21,9 @@ class MyView(AdminIndexView):
         if current_user.is_authenticated and current_user.role == 10:
             id = request.args.get('id')
             user = User.query.filter_by(id=id).first()
-            if user == None or user.authentication == True:
+            if user is None:
                 return jsonify({'flag': False})
-            user.authentication = True
-            db.session.commit()
-            return jsonify({'flag': True})
+            return jsonify({'flag': True, 'user': {'id': user.id, 'name': user.name}})
         else:
             return jsonify({'flag': False})
 
@@ -40,10 +38,10 @@ class MyModelView(ModelView):
         return current_user.is_authenticated and current_user.role == 10
 
     def inaccessible_callback(self, name, **kwargs):
-        return redirect(url_for('.login'))
+        return redirect(url_for('apple.login'))
 
 
-admin = Admin(name="后台管理系统", index_view=MyView(), base_template='admin-master.html')
+admin = Admin(name="后台管理系统", index_view=MyView())
 admin.add_view(MyModelView(User, db.session, name='用户'))
 admin.add_view(MyModelView(Hotel, db.session, name='房间'))
 admin.add_view(MyModelView(Service, db.session, name='服务'))
