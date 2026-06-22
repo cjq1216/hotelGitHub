@@ -26,6 +26,13 @@ else:
 
 from app import app
 
+# 供 gunicorn 直接导入
+if __name__ != '__main__':
+    # 当被 gunicorn 导入时，打印加载的配置信息
+    debug = os.environ.get('FLASK_DEBUG', 'false').lower() == 'true'
+    print(f"[INFO] 调试模式: {debug}")
+    print(f"[INFO] 数据库: {os.environ.get('DB_HOST')}:{os.environ.get('DB_PORT')}/{os.environ.get('DB_NAME')}")
+
 if __name__ == '__main__':
     debug = os.environ.get('FLASK_DEBUG', 'false').lower() == 'true'
     print(f"[INFO] 调试模式: {debug}")

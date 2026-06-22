@@ -1,0 +1,27 @@
+version: '3.8'
+
+services:
+  hotel-app:
+    build: .
+    container_name: hotel-app
+    ports:
+      - "5000:5000"
+    volumes:
+      # 挂载生产环境配置文件
+      - ./.env.production:/app/.env.production:ro
+    environment:
+      - FLASK_ENV=production
+      - FLASK_DEBUG=false
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5s
+    networks:
+      - hotel-network
+
+networks:
+  hotel-network:
+    driver: bridge
