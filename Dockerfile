@@ -1,46 +1,32 @@
-# 多阶段构建 - 构建阶段
-FROM python:3.9-slim AS builder
+FROM python:3.12-slim-bookworm AS builder
 
-WORKDIR /app
-
-# 安装系统依赖
-RUN apt-get update && apt-get install -y \
-    default-libmysqlclient-dev \
-    gcc \
-    pkg-config \
+WORKDIR /build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    default-libmysqlclient-dev gcc libc6-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
-
-# 安装Python依赖
 COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
-# 多阶段构建 - 运行阶段
-FROM python:3.9-slim
+FROM python:3.12-slim-bookworm
 
+ENV FLASK_ENV=production \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
-
-# 从构建阶段复制依赖
+RUN apt-get update && apt-get install -y --no-install-recommends libmariadb3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r appuser \
+    && useradd -r -g appuser -d /app -s /usr/sbin/nologin appuser
 COPY --from=builder /install /usr/local
-
-# 创建非root用户
-RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser
-
-# 复制应用代码
-COPY . .
-
-# 创建日志目录
-RUN mkdir -p /app/logs && chown -R appuser:appuser /app
-
-# 切换到非root用户
+COPY run.py alembic.ini ./
+COPY app/*.py app/
+COPY app/api/__init__.py app/api/inputs.py app/api/model.py app/api/
+COPY app/templates/base.html app/templates/app.html app/templates/
+COPY app/static/ app/static/
+COPY migrations/ migrations/
 USER appuser
 
-# 暴露端口
 EXPOSE 5000
-
-# 健康检查
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:5000/')" || exit 1
-
-# 使用gunicorn作为生产WSGI服务器
-# 注意：需要通过环境变量FLASK_ENV=production来加载.env.production文件
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "4", "--timeout", "120", "run:app"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=4).close()"]
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "4", "--preload", "--timeout", "120", "run:app"]

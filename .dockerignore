@@ -35,9 +35,14 @@ ENV/
 *.swp
 *.swo
 
-# Environment files (挂载到容器，不需要打包)
-.env
-.env.*
+# Environment files (Compose 仅注入环境变量)
+**/.env
+**/.env.*
+**/.flyway*
+**/flyway.conf
+**/flyway.toml
+**/flyway.*.conf
+**/flyway.*.toml
 !.env.example
 
 # Planning and docs
@@ -47,8 +52,9 @@ DEPLOY.md
 README.md
 order-state.txt
 
-# Database
-hotel.sql
+# Database schema, migrations and dumps run outside the app image
+db/
+**/*.sql
 
 # Docker
 Dockerfile
