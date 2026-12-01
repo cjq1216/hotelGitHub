@@ -1,903 +1,684 @@
-# coding=utf-8
-from flask import Blueprint, request, abort, redirect, url_for, flash, jsonify
-from flask_login import login_user, login_required, logout_user, current_user
-from app.api.model import User, Hotel, Service, Notice, Config, db
 import csv
-import re
+import io
+from datetime import datetime, time, timedelta
+from functools import wraps
+
+from flask import Blueprint, abort, jsonify, request, session
+from flask_login import current_user, login_required, login_user, logout_user
+from flask_wtf.csrf import generate_csrf
+from sqlalchemy import case, func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
+
+from app.api import inputs
+from app.api.inputs import InputError
+from app.api.model import Config, Hotel, Notice, Service, User, db, local_now
+from app.extensions import auth_limit
 
 api = Blueprint('api', __name__)
+ROLES = (0, 1, 2, 10)
+NOTICE_TYPES = {0: '所有登录用户', 1: '工作人员和管理员', 2: '仅管理员'}
+SERVICE_TYPES = {1: '清洁', 2: '医疗'}
+SERVICE_STATES = {0: '待处理', 1: '已完成', 2: '已取消'}
+CSV_HEADER = ['姓名', '身份证号', '手机号', '团号', '初始密码']
 
-def allowed_file(filename):
-    return '.' in filename and filename.rsplit('.', 1)[1] in ['csv']
+
+def roles_required(*roles):
+    def decorate(view):
+        @login_required
+        @wraps(view)
+        def allowed(*args, **kwargs):
+            if current_user.role not in roles:
+                abort(403)
+            return view(*args, **kwargs)
+        return allowed
+    return decorate
+
+
+admin_only = roles_required(10)
+guest_only = roles_required(0)
+cleaner_only = roles_required(1, 10)
+medic_only = roles_required(2, 10)
+
+
+def payload():
+    data = request.get_json()
+    if not isinstance(data, dict):
+        raise InputError('请提供有效的表单数据')
+    return data
+
+
+def ok(message, **data):
+    return jsonify(error=False, msg=message, **data)
+
+
+def conflict(message):
+    # 回滚也释放此前取得的行锁，避免写入部分完成的状态。
+    db.session.rollback()
+    return jsonify(error=True, msg=message), 409
+
+
+def commit_account_change():
+    try:
+        db.session.commit()
+    except IntegrityError as exc:
+        db.session.rollback()
+        code = getattr(exc.orig, 'sqlite_errorcode', None) or exc.orig.args[0]
+        if code not in (1062, 1555, 2067):
+            raise
+        raise InputError('身份证号或账号已存在，请刷新后重试') from exc
+
+
+def date_text(value, pattern='%Y-%m-%d %H:%M'):
+    return value.strftime(pattern) if value else None
+
+
+def room_info(room):
+    return {'block': room.block, 'room': room.room} if room else None
+
 
 def user_info(user):
     return {
-        'id': user.id,
-        'name': user.name,
-        'id_card': user.id_card,
-        'phone': user.phone,
-        'role': user.role,
-        'group_number': user.group_number,
-        'hotel': {'block': user.hotel.block, 'room': user.hotel.room} if user.hotel else None,
-        'checkin_time': user.hotel.created_at.strftime('%Y-%m-%d %H:%M') if user.hotel else None
+        'id': user.id, 'name': user.name, 'id_card': user.id_card, 'phone': user.phone,
+        'role': user.role, 'group_number': user.group_number, 'hotel': room_info(user.hotel),
+        'checkin_time': date_text(user.checkin_at), 'created_at': date_text(user.created_at),
     }
 
-def validate_id_card(id_card):
-    pattern = r'^[1-9]\d{5}(18|19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{3}[\dXx]$'
-    return re.match(pattern, id_card) is not None
 
-def validate_phone(phone):
-    pattern = r'^1[3-9]\d{9}$'
-    return re.match(pattern, phone) is not None
+def locked(model, identity):
+    row = db.session.get(model, identity, populate_existing=True, with_for_update=True)
+    if row is None:
+        abort(404)
+    return row
 
-def validate_password(password):
-    if len(password) < 6:
-        return False
-    if not re.search(r'[a-zA-Z]', password):
-        return False
-    if not re.search(r'\d', password):
-        return False
-    return True
 
-@api.route('/regist', methods=['POST'])
-def registBusiness():
-    data = request.get_json(silent=True)
-    if data:
-        id_card = data.get('id_card')
-        name = data.get('name')
-        password = data.get('password')
-        group_number = data.get('group_number')
-        phone = data.get('phone')
-        confirm_password = data.get('confirm_password')
-    else:
-        id_card = request.form.get('id_card')
-        name = request.form.get('name')
-        password = request.form.get('password')
-        group_number = request.form.get('group_number')
-        phone = request.form.get('phone')
-        confirm_password = request.form.get('confirm_password')
+def create_guest(data, *, group=None, require_phone=True):
+    return User(
+        name=inputs.text(data.get('name'), '姓名', 50), id_card=inputs.id_card(data.get('id_card')),
+        phone=inputs.phone(data.get('phone'), optional=not require_phone),
+        group_number=group, password=inputs.password(data.get('password')), role=0,
+    )
 
+
+def checkin(user, room_id=None):
+    if user.hotel_id is not None:
+        return conflict('该住客已入住，不能重复办理')
+    available = select(Hotel).filter_by(check=False, clean=True)
+    if room_id is not None:
+        available = available.where(Hotel.id == room_id)
+    room = db.session.scalar(available.order_by(Hotel.id).limit(1).with_for_update())
+    if room is None:
+        return conflict('所选房间不可入住，请刷新房态' if room_id is not None else '暂无可入住房间')
+    room.check = True
+    user.hotel = room
+    user.checkin_at = local_now()
+    commit_account_change()
+    return ok(f'入住成功：{room.block}栋{room.room}号', hotel=room_info(room), user=user_info(user))
+
+
+def checkout(user):
+    room = locked(Hotel, user.hotel_id)
+    db.session.execute(update(Service).where(Service.hotel_id == room.id, Service.finish == 0)
+                       .values(finish=2, completed_at=local_now()))
+    room.check = False
+    room.clean = False
+    user.hotel = None
+    user.checkin_at = None
+
+
+def page(query):
+    number = inputs.integer(request.args.get('page', '1'), '页码')
+    size = inputs.integer(request.args.get('per_page', '50'), '每页条数', maximum=100)
+    result = db.paginate(query, page=number, per_page=size, error_out=False)
+    return result.items, {'page': number, 'per_page': size, 'pages': result.pages, 'total': result.total}
+
+
+@api.get('/csrf')
+def csrf_token():
+    return jsonify(csrf_token=generate_csrf())
+
+
+@api.post('/regist')
+@auth_limit
+def register():
+    if current_user.is_authenticated:
+        return conflict('请先退出当前账号再注册')
     ban = Config.query.filter_by(key='ban').first()
     if ban and ban.value:
-        if data:
-            return jsonify(error=True, msg='注册失败！已禁止注册')
-        flash('注册失败！已禁止注册')
-        return redirect(url_for('apple.regist'))
-
-    if not id_card or not name or not password or not phone:
-        if data:
-            return jsonify(error=True, msg='姓名、身份证号、手机号、密码为必填项')
-        flash('姓名、身份证号、手机号、密码为必填项')
-        return redirect(url_for('apple.regist'))
-
-    # if not validate_id_card(id_card):
-    #     if data:
-    #         return jsonify(error=True, msg='身份证号格式不正确')
-    #     flash('身份证号格式不正确')
-    #     return redirect(url_for('apple.regist'))
-
-    # if not validate_phone(phone):
-    #     if data:
-    #         return jsonify(error=True, msg='手机号格式不正确')
-    #     flash('手机号格式不正确')
-    #     return redirect(url_for('apple.regist'))
-
-    # if not validate_password(password):
-    #     if data:
-    #         return jsonify(error=True, msg='密码至少6位，且包含字母和数字')
-    #     flash('密码至少6位，且包含字母和数字')
-    #     return redirect(url_for('apple.regist'))
-
-    if confirm_password and password != confirm_password:
-        if data:
-            return jsonify(error=True, msg='两次输入的密码不一致')
-        flash('两次输入的密码不一致')
-        return redirect(url_for('apple.regist'))
-
-    nowUser = User.query.filter_by(id_card=id_card).first()
-    if nowUser:
-        if data:
-            return jsonify(error=True, msg='注册失败！帐号已存在')
-        flash('注册失败！帐号已存在')
-        return redirect(url_for('apple.regist'))
-
-    user = User(name=name, id_card=id_card, password=password, group_number=int(group_number) if group_number else None, phone=phone)
+        return jsonify(error=True, msg='当前未开放自助注册'), 403
+    data = payload()
+    user = create_guest(data)
+    if data.get('password') != data.get('confirm_password'):
+        raise InputError('两次输入的密码不一致')
     db.session.add(user)
-    db.session.commit()
+    commit_account_change()
     login_user(user)
+    return ok('注册成功', user=user_info(user))
 
-    if data:
-        return jsonify(error=False, msg='注册成功', user=user_info(user))
-    return redirect(url_for('apple.index'))
 
-@api.route('/login', methods=['POST'])
-def loginBusiness():
-    data = request.get_json(silent=True)
-    if data:
-        id_card = data.get('id_card')
-        password = data.get('password')
-    else:
-        id_card = request.form.get('id_card')
-        password = request.form.get('password')
+@api.post('/login')
+@auth_limit
+def login():
+    data = payload()
+    account = inputs.text(data.get('id_card'), '身份证号或账号', 20)
+    password = data.get('password')
+    if not isinstance(password, str) or not 1 <= len(password) <= 256:
+        raise InputError('请输入有效的密码')
+    user = User.query.filter_by(id_card=account).first()
+    if user is None or not user.check_password(password):
+        return jsonify(error=True, msg='登录失败，请检查身份证号或账号和密码'), 401
+    login_user(user)
+    return ok('登录成功', user=user_info(user))
 
-    if not id_card or not password:
-        if data:
-            return jsonify(error=True, msg='请输入身份证号和密码')
-        flash('请输入身份证号和密码')
-        return redirect(url_for('apple.login'))
 
-    nowUser = User.query.filter_by(id_card=id_card).first()
-    if nowUser and nowUser.check_password(password):
-        login_user(nowUser)
-        if data:
-            return jsonify(error=False, msg='登录成功', user=user_info(current_user))
-        if current_user.role == 10:
-            return redirect(url_for('admin.index'))
-        return redirect(url_for('apple.index'))
-
-    if data:
-        return jsonify(error=True, msg='登录失败，请检查身份证号和密码')
-    flash('登录失败，请检查身份证号和密码！')
-    return redirect(url_for('apple.login'))
-
-@api.route('/logout', methods=['GET'])
+@api.post('/logout')
 @login_required
 def logout():
     logout_user()
-    return redirect(url_for('apple.login'))
+    session.pop('csrf_token', None)
+    return ok('已退出登录')
 
-@api.route('/check_in', methods=['POST'])
-@login_required
-def check_in():
-    if current_user.hotel:
-        return jsonify(error=True, msg='您已经入住了')
-    hotel = Hotel.query.filter_by(check=False, clean=True).first()
-    if hotel:
-        hotel.check = True
-        current_user.hotel = hotel
-        db.session.commit()
-        return jsonify(error=False, msg='入住成功', hotel={'block': hotel.block, 'room': hotel.room})
-    return jsonify(error=True, msg='暂时没有空房了，请稍后再试')
 
-@api.route('/check_out', methods=['POST'])
-@login_required
-def check_out():
-    if not current_user.hotel:
-        return jsonify(error=True, msg='您还没有入住')
-    hotel = current_user.hotel
-    from datetime import datetime
-    Service.query.filter_by(hotel_id=hotel.id, finish=0).update({
-        'finish': 2,
-        'completed_at': datetime.now()
-    })
-    hotel.check = False
-    hotel.clean = False
-    current_user.hotel = None
+@api.post('/check_in')
+@guest_only
+def self_checkin():
+    return checkin(locked(User, current_user.id))
+
+
+@api.post('/check_out')
+@guest_only
+def self_checkout():
+    user = locked(User, current_user.id)
+    if user.hotel_id is None:
+        return conflict('您还没有入住')
+    checkout(user)
     db.session.commit()
-    return jsonify(error=False, msg='退房成功')
+    return ok('退房成功')
 
-@api.route('/service', methods=['POST'])
-@login_required
-def service():
-    if request.is_json:
-        data = request.get_json()
-        type_val = str(data.get('type', ''))
-        content = data.get('content')
-    else:
-        type_val = request.form.get('type')
-        content = request.form.get('content')
 
-    if not current_user.hotel:
-        return jsonify(error=True, msg='您还没有入住，无法提交服务')
-
-    if not content:
-        return jsonify(error=True, msg='服务内容不能为空')
-
-    if type_val not in ['1', '2']:
-        return jsonify(error=True, msg='服务类型无效')
-
-    service = Service(content=content, type=int(type_val), hotel=current_user.hotel)
-    if type_val == '1':
-        current_user.hotel.clean = False
-    db.session.add(service)
+@api.post('/service')
+@guest_only
+def request_service():
+    data = payload()
+    content = inputs.text(data.get('content'), '服务内容', 120)
+    service_type = inputs.choice(data.get('type'), '服务类型', SERVICE_TYPES)
+    user = locked(User, current_user.id)
+    if user.hotel_id is None:
+        return conflict('请先办理入住再提交服务请求')
+    room = locked(Hotel, user.hotel_id)
+    db.session.add(Service(content=content, type=service_type, hotel=room, requester=user))
     db.session.commit()
-    return jsonify(error=False, msg='发布成功！请耐心等候')
+    return ok('服务请求已提交')
 
-@api.route('/changepw', methods=['POST'])
-@login_required
-def changepw():
-    data = request.get_json(silent=True)
-    if data:
-        old_password = data.get('old_password')
-        new_password = data.get('new_password')
-    else:
-        old_password = request.form.get('old_password')
-        new_password = request.form.get('new_password')
 
-    if not old_password or not new_password:
-        if data:
-            return jsonify(error=True, msg='请输入原始密码和新密码')
-        flash('请输入原始密码和新密码')
-        return redirect(url_for('apple.changepw'))
-
-    if not validate_password(new_password):
-        if data:
-            return jsonify(error=True, msg='新密码至少6位，且包含字母和数字')
-        flash('新密码至少6位，且包含字母和数字')
-        return redirect(url_for('apple.changepw'))
-
-    if current_user.check_password(old_password):
-        current_user.set_password(new_password)
-        db.session.commit()
-        if data:
-            return jsonify(error=False, msg='修改密码成功')
-        flash('修改密码成功！', 'success')
-    else:
-        if data:
-            return jsonify(error=True, msg='修改密码失败！原始密码错误')
-        flash('修改密码失败！原始密码错误！！', 'error')
-
-    return redirect(url_for('apple.changepw'))
-
-@api.route('/enter', methods=['POST'])
-@login_required
-def enter():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    file = request.files.get('fileName')
-    if not file or not allowed_file(file.filename):
-        return jsonify(error=True, msg='请上传CSV文件')
-
-    try:
-        content = file.read().decode('utf-8')
-        lines = content.strip().split('\n')
-        users = []
-        existing_ids = set()
-
-        for i, line in enumerate(lines):
-            if i == 0:
-                continue
-
-            fields = line.strip().split(',')
-            if len(fields) < 4:
-                return jsonify(error=True, msg=f'第{i+1}行字段不足')
-
-            name = fields[0].strip()
-            id_card = fields[1].strip()
-            phone = fields[2].strip()
-            group_number = fields[3].strip()
-
-            if id_card in existing_ids:
-                return jsonify(error=True, msg=f'第{i+1}行：身份证号重复')
-            existing_ids.add(id_card)
-
-            if User.query.filter_by(id_card=id_card).first():
-                return jsonify(error=True, msg=f'第{i+1}行：身份证号已存在')
-
-            user = User(
-                name=name,
-                id_card=id_card,
-                phone=phone,
-                group_number=group_number,
-                role=0
-            )
-            user.set_password(id_card[-6:])
-            users.append(user)
-
-        db.session.add_all(users)
-        db.session.commit()
-        return jsonify(error=False, msg=f'成功导入{len(users)}条记录')
-
-    except Exception as e:
-        db.session.rollback()
-        return jsonify(error=True, msg=f'导入失败：{str(e)}')
-
-@api.route('/finish_service/<int:service_id>', methods=['POST'])
-@login_required
-def finish_service(service_id):
-    if current_user.role not in [1, 10]:
-        return jsonify(error=True, msg='权限不足')
-
-    service = Service.query.get_or_404(service_id)
-    service.finish = 1
-    from datetime import datetime
-    service.completed_at = datetime.now()
-
-    if service.type == 1:
-        hotel = Hotel.query.get(service.hotel_id)
-        if hotel:
-            hotel.clean = True
-
+def change_service(service_id, finish, expected_type=None):
+    room_id = db.session.scalar(select(Service.hotel_id).where(Service.id == service_id))
+    if room_id is None:
+        abort(404)
+    locked(Hotel, room_id)
+    service = locked(Service, service_id)
+    if current_user.role == 0 and service.requester_id != current_user.id:
+        abort(404)
+    if current_user.role in (1, 2) and service.type != current_user.role:
+        abort(403)
+    if expected_type is not None and service.type != expected_type:
+        raise InputError(f'这不是{SERVICE_TYPES[expected_type]}服务')
+    if service.finish != 0:
+        return conflict('该服务已处理，请刷新列表')
+    service.finish = finish
+    service.completed_at = local_now()
     db.session.commit()
-    return jsonify(error=False, msg='服务已完成')
+    return ok('服务已完成' if finish == 1 else '服务已取消')
 
-@api.route('/finish_service_medical/<int:service_id>', methods=['POST'])
+
+@api.post('/finish_service/<int:service_id>')
+@api.post('/cleaner/complete_service/<int:service_id>')
+@cleaner_only
+def finish_clean_service(service_id):
+    return change_service(service_id, 1, 1)
+
+
+@api.post('/finish_service_medical/<int:service_id>')
+@medic_only
+def finish_medical_service(service_id):
+    return change_service(service_id, 1, 2)
+
+
+@api.post('/service/cancel/<int:service_id>')
+@roles_required(*ROLES)
+def cancel_service(service_id):
+    return change_service(service_id, 2)
+
+
+@api.post('/changepw')
 @login_required
-def finish_service_medical(service_id):
-    if current_user.role not in [2, 10]:
-        return jsonify(error=True, msg='权限不足')
-
-    service = Service.query.get_or_404(service_id)
-    if service.type != 2:
-        return jsonify(error=True, msg='非医疗服务')
-
-    service.finish = 1
-    from datetime import datetime
-    service.completed_at = datetime.now()
-
+def change_password():
+    data = payload()
+    old = data.get('old_password')
+    new = inputs.password(data.get('new_password'))
+    user = locked(User, current_user.id)
+    if not isinstance(old, str) or not 1 <= len(old) <= 256 or not user.check_password(old):
+        raise InputError('原密码错误')
+    user.set_password(new)
     db.session.commit()
-    return jsonify(error=False, msg='医疗服务已完成')
+    return ok('密码已修改')
 
-@api.route('/notices', methods=['GET'])
-@login_required
-def get_notices():
-    if current_user.role == 0:
-        notices = Notice.query.filter(Notice.type.in_([0])).order_by(Notice.time.desc()).all()
-    elif current_user.role == 10:
-        notices = Notice.query.order_by(Notice.time.desc()).all()
-    else:
-        notices = Notice.query.filter(Notice.type.in_([0, 1])).order_by(Notice.time.desc()).all()
-    return jsonify(notices=[{
-        'id': n.id,
-        'title': n.title,
-        'content': n.content,
-        'time': n.time.strftime('%Y-%m-%d %H:%M') if n.time else ''
-    } for n in notices])
 
-@api.route('/service/list', methods=['GET'])
-@login_required
-def get_service_list():
-    service_type = request.args.get('type')
-    if service_type == 'clean':
-        services = db.session.query(Service, Hotel).join(Hotel, Service.hotel_id == Hotel.id).filter(Service.type == 1, Service.finish == 0).all()
-    elif service_type == 'medical':
-        services = db.session.query(Service, Hotel).join(Hotel, Service.hotel_id == Hotel.id).filter(Service.type == 2, Service.finish == 0).all()
-    else:
-        services = []
-
-    result = []
-    for service, hotel in services:
-        user = User.query.filter_by(hotel_id=hotel.id).first()
-        result.append({
-            'id': service.id,
-            'content': service.content,
-            'type': service.type,
-            'finish': service.finish,
-            'hotel': {'block': hotel.block, 'room': hotel.room},
-            'user_name': user.name if user else '未知'
-        })
-
-    return jsonify(services=result)
-
-@api.route('/group/members', methods=['GET'])
-@login_required
+@api.get('/group/members')
+@guest_only
 def get_group_members():
-    users = User.query.filter_by(group_number=current_user.group_number).all()
-    return jsonify(members=[{
-        'id': u.id,
-        'name': u.name,
-        'id_card': u.id_card,
-        'phone': u.phone,
-        'hotel': {'block': u.hotel.block, 'room': u.hotel.room} if u.hotel else None
-    } for u in users])
+    if current_user.group_number is None:
+        return jsonify(members=[])
+    users = User.query.options(joinedload(User.hotel)).filter_by(
+        group_number=current_user.group_number, role=0).order_by(User.id).all()
+    return jsonify(members=[{'id': user.id, 'name': user.name, 'hotel': room_info(user.hotel)} for user in users])
 
-@api.route('/user/info', methods=['GET'])
+
+@api.post('/group/members')
+@guest_only
+@auth_limit
+def add_group_member():
+    actor = locked(User, current_user.id)
+    if actor.group_number is None:
+        abort(403)
+    user = create_guest(payload(), group=actor.group_number)
+    db.session.add(user)
+    commit_account_change()
+    return ok('团员已添加')
+
+
+@api.post('/enter')
+@admin_only
+def import_users():
+    upload = request.files.get('fileName')
+    if not upload or not upload.filename.lower().endswith('.csv'):
+        raise InputError('请上传 CSV 文件')
+    try:
+        reader = csv.reader(io.StringIO(upload.read().decode('utf-8-sig'), newline=''), strict=True)
+        if next(reader, None) != CSV_HEADER:
+            raise InputError('CSV 表头不正确，请使用页面提供的模板')
+        accounts = set()
+        users = []
+        for fields in reader:
+            if not fields:
+                continue
+            if len(users) >= 200:
+                raise InputError('每次最多导入 200 名住客')
+            try:
+                if len(fields) != len(CSV_HEADER):
+                    raise InputError('字段数量不正确')
+                name, card, phone_number, group, password = fields
+                user = create_guest({'name': name, 'id_card': card, 'phone': phone_number, 'password': password},
+                                    group=inputs.integer(group.strip(), '团号', optional=True))
+                if user.id_card in accounts:
+                    raise InputError('身份证号重复')
+                accounts.add(user.id_card)
+                users.append(user)
+            except InputError as exc:
+                raise InputError(f'CSV 第 {reader.line_num} 行：{exc}') from exc
+    except (csv.Error, UnicodeDecodeError) as exc:
+        raise InputError('无法读取文件，请保存为 UTF-8 编码的 CSV') from exc
+    if not users:
+        raise InputError('CSV 未包含住客记录')
+    db.session.add_all(users)
+    commit_account_change()
+    return ok(f'成功导入 {len(users)} 名住客')
+
+
+@api.get('/user/info')
 @login_required
 def get_user_info():
     return jsonify(user=user_info(current_user))
 
-@api.route('/user/profile', methods=['PUT'])
+
+@api.put('/user/profile')
 @login_required
 def update_profile():
-    data = request.get_json()
-    name = data.get('name', '').strip()
-    phone = data.get('phone', '').strip()
-
-    if not name:
-        return jsonify(error=True, msg='姓名不能为空')
-    if not phone or not validate_phone(phone):
-        return jsonify(error=True, msg='手机号格式不正确')
-
+    data = payload()
+    name = inputs.text(data.get('name'), '姓名', 50)
+    phone = inputs.phone(data.get('phone'))
     current_user.name = name
     current_user.phone = phone
     db.session.commit()
-    return jsonify(error=False, msg='资料更新成功', user=user_info(current_user))
+    return ok('资料已更新', user=user_info(current_user))
 
-@api.route('/service/history', methods=['GET'])
+
+def service_query():
+    return select(Service).options(joinedload(Service.hotel), joinedload(Service.requester)).order_by(
+        Service.created_at.desc(), Service.id.desc())
+
+
+def service_info(service):
+    return {
+        'id': service.id, 'content': service.content, 'type': service.type, 'finish': service.finish,
+        'type_name': SERVICE_TYPES.get(service.type, '未知'),
+        'status_name': SERVICE_STATES.get(service.finish, '未知'),
+        'hotel': room_info(service.hotel), 'user_name': service.requester.name if service.requester else '未记录',
+        'created_at': date_text(service.created_at), 'completed_at': date_text(service.completed_at),
+    }
+
+
+@api.get('/service/list')
+@login_required
+def get_service_list():
+    service_type = {'clean': 1, 'medical': 2}.get(request.args.get('type'))
+    if service_type is None:
+        raise InputError('服务类型无效')
+    if current_user.role not in (service_type, 10):
+        abort(403)
+    services = db.session.scalars(service_query().filter_by(type=service_type, finish=0))
+    return jsonify(services=[service_info(service) for service in services])
+
+
+@api.get('/service/history')
 @login_required
 def get_service_history():
-    if current_user.role == 10:
-        services = db.session.query(Service, Hotel, User).join(
-            Hotel, Service.hotel_id == Hotel.id
-        ).outerjoin(
-            User, User.hotel_id == Hotel.id
-        ).order_by(Service.created_at.desc()).all()
-    elif current_user.role in [1, 2]:
-        type_filter = 1 if current_user.role == 1 else 2
-        services = db.session.query(Service, Hotel, User).join(
-            Hotel, Service.hotel_id == Hotel.id
-        ).outerjoin(
-            User, User.hotel_id == Hotel.id
-        ).filter(Service.type == type_filter).order_by(Service.created_at.desc()).all()
-    else:
-        services = db.session.query(Service, Hotel, User).join(
-            Hotel, Service.hotel_id == Hotel.id
-        ).outerjoin(
-            User, User.hotel_id == Hotel.id
-        ).filter(Hotel.id == current_user.hotel_id).order_by(Service.created_at.desc()).all() if current_user.hotel_id else []
+    query = service_query()
+    if current_user.role in (1, 2):
+        query = query.filter_by(type=current_user.role)
+    elif current_user.role == 0:
+        query = query.filter_by(requester_id=current_user.id)
+    elif current_user.role != 10:
+        abort(403)
+    return jsonify(services=[service_info(service) for service in db.session.scalars(query)])
 
-    status_map = {0: '待处理', 1: '已完成', 2: '已取消'}
-    type_map = {1: '清洁', 2: '医疗'}
-    result = []
-    for service, hotel, user in services:
-        result.append({
-            'id': service.id,
-            'content': service.content,
-            'type': service.type,
-            'type_name': type_map.get(service.type, '未知'),
-            'finish': service.finish,
-            'status_name': status_map.get(service.finish, '未知'),
-            'hotel': {'block': hotel.block, 'room': hotel.room},
-            'user_name': user.name if user else '未知',
-            'created_at': service.created_at.strftime('%Y-%m-%d %H:%M') if service.created_at else '',
-            'completed_at': service.completed_at.strftime('%Y-%m-%d %H:%M') if service.completed_at else ''
-        })
-    return jsonify(services=result)
 
-@api.route('/service/cancel/<int:service_id>', methods=['POST'])
-@login_required
-def cancel_service(service_id):
-    service = Service.query.get_or_404(service_id)
-    if current_user.role == 0:
-        if not current_user.hotel or service.hotel_id != current_user.hotel_id:
-            return jsonify(error=True, msg='无权操作')
-    elif current_user.role not in [1, 2, 10]:
-        return jsonify(error=True, msg='权限不足')
-    if service.finish != 0:
-        return jsonify(error=True, msg='该服务已处理，无法取消')
-    service.finish = 2
-    db.session.commit()
-    return jsonify(error=False, msg='服务已取消')
-
-@api.route('/admin/users', methods=['POST'])
-@login_required
-def admin_create_user():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    data = request.get_json()
-    name = data.get('name', '').strip()
-    id_card = data.get('id_card', '').strip()
-    phone = data.get('phone', '').strip()
-    password = data.get('password', '')
-    role = int(data.get('role', 0))
-    group_number = data.get('group_number')
-
-    if not name or not id_card or not password:
-        return jsonify(error=True, msg='姓名、身份证号、密码为必填项')
-
-    if User.query.filter_by(id_card=id_card).first():
-        return jsonify(error=True, msg='身份证号已存在')
-
-    user = User(
-        name=name, id_card=id_card, password=password, phone=phone, role=role,
-        group_number=int(group_number) if group_number else None
-    )
-    db.session.add(user)
-    db.session.commit()
-    return jsonify(error=False, msg='用户添加成功', user={
-        'id': user.id, 'name': user.name, 'id_card': user.id_card,
-        'phone': user.phone, 'role': user.role, 'group_number': user.group_number
-    })
-
-@api.route('/admin/checkin', methods=['POST'])
-@login_required
+@api.post('/admin/checkin')
+@admin_only
 def admin_checkin():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    data = request.get_json()
-    id_card = data.get('id_card', '').strip()
-
-    if not id_card:
-        return jsonify(error=True, msg='请输入身份证号')
-
-    user = User.query.filter_by(id_card=id_card).first()
-    if not user:
-        name = data.get('name', '').strip() or id_card
-        phone = data.get('phone', '').strip() or ''
-        group_number = data.get('group_number')
-        user = User(
-            name=name, id_card=id_card, phone=phone,
-            group_number=int(group_number) if group_number else None
-        )
-        user.set_password(id_card[-6:])
+    data = payload()
+    account = inputs.text(data.get('id_card'), '身份证号或账号', 20)
+    room_id = inputs.integer(data.get('room_id'), '房间', optional=True)
+    existing = db.session.scalar(select(User.id).where(User.id_card == account))
+    if existing is not None:
+        user = locked(User, existing)
+        if user.role != 0:
+            return conflict('该账号不是住客，不能办理入住')
+    else:
+        user = create_guest(data, group=inputs.integer(data.get('group_number'), '团号', optional=True),
+                            require_phone=False)
         db.session.add(user)
-        db.session.flush()
+        # 不在 SELECT 之前插入账号；失败时不会残留未入住的新账号。
+        with db.session.no_autoflush:
+            return checkin(user, room_id)
+    return checkin(user, room_id)
 
-    if user.hotel:
-        return jsonify(error=True, msg=f'用户 {user.name} 已入住 {user.hotel.block}栋{user.hotel.room}号，不能重复入住')
 
-    hotel = Hotel.query.filter_by(check=False, clean=True).first()
-    if not hotel:
-        return jsonify(error=True, msg='暂时没有空房了')
-
-    hotel.check = True
-    user.hotel = hotel
-    db.session.commit()
-    return jsonify(error=False, msg=f'入住成功：{hotel.block}栋{hotel.room}号', user={
-        'id': user.id, 'name': user.name, 'id_card': user.id_card,
-        'hotel': {'block': hotel.block, 'room': hotel.room}
-    })
-
-@api.route('/admin/checkout', methods=['POST'])
-@login_required
+@api.post('/admin/checkout')
+@admin_only
 def admin_checkout():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    data = request.get_json()
-    user_id = data.get('user_id')
-
-    if not user_id:
-        return jsonify(error=True, msg='缺少用户ID')
-
-    user = User.query.get_or_404(user_id)
-    if not user.hotel:
-        return jsonify(error=True, msg=f'用户 {user.name} 未入住')
-
-    from datetime import datetime
-    hotel = user.hotel
-    Service.query.filter_by(hotel_id=hotel.id, finish=0).update({
-        'finish': 2, 'completed_at': datetime.now()
-    })
-    hotel.check = False
-    hotel.clean = False
-    user.hotel = None
+    user = locked(User, inputs.integer(payload().get('user_id'), '住客'))
+    if user.hotel_id is None:
+        return conflict('该用户未入住')
+    checkout(user)
     db.session.commit()
-    return jsonify(error=False, msg=f'{user.name} 退房成功')
+    return ok('已办理退房')
 
-@api.route('/cleaner/rooms', methods=['GET'])
-@login_required
+
+@api.get('/cleaner/rooms')
+@cleaner_only
 def cleaner_rooms():
-    if current_user.role not in [1, 10]:
-        return jsonify(error=True, msg='权限不足'), 403
+    rooms = db.session.scalars(select(Hotel).filter_by(check=False, clean=False).order_by(Hotel.block, Hotel.room))
+    services = db.session.scalars(service_query().filter_by(type=1, finish=0))
+    return jsonify(
+        dirty_rooms=[{'id': room.id, **room_info(room)} for room in rooms],
+        clean_services=[{**service_info(service), 'hotel_id': service.hotel_id, **room_info(service.hotel)}
+                        for service in services if service.hotel],
+    )
 
-    dirty_rooms = Hotel.query.filter_by(check=False, clean=False).all()
-    dirty_result = []
-    for r in dirty_rooms:
-        occupant = User.query.filter_by(hotel_id=r.id).first()
-        dirty_result.append({
-            'id': r.id, 'block': r.block, 'room': r.room,
-            'occupant': occupant.name if occupant else None
-        })
 
-    clean_services = db.session.query(Service, Hotel).join(
-        Hotel, Service.hotel_id == Hotel.id
-    ).filter(Service.type == 1, Service.finish == 0).all()
-
-    service_result = []
-    for service, hotel in clean_services:
-        user = User.query.filter_by(hotel_id=hotel.id).first()
-        service_result.append({
-            'id': service.id, 'content': service.content,
-            'hotel_id': hotel.id, 'block': hotel.block, 'room': hotel.room,
-            'user_name': user.name if user else '未知',
-            'created_at': service.created_at.strftime('%m-%d %H:%M') if service.created_at else ''
-        })
-
-    return jsonify(dirty_rooms=dirty_result, clean_services=service_result)
-
-@api.route('/cleaner/complete/<int:room_id>', methods=['POST'])
-@login_required
+@api.post('/cleaner/complete/<int:room_id>')
+@cleaner_only
 def cleaner_complete(room_id):
-    if current_user.role not in [1, 10]:
-        return jsonify(error=True, msg='权限不足'), 403
+    room = locked(Hotel, room_id)
+    if room.check:
+        return conflict('房间已经有人入住，请刷新房态')
+    if not room.clean:
+        room.clean = True
+        db.session.commit()
+    return ok(f'{room.block}栋{room.room}号已清洁完成')
 
-    from datetime import datetime
-    room = Hotel.query.get_or_404(room_id)
-    Service.query.filter_by(hotel_id=room.id, type=1, finish=0).update({
-        'finish': 1, 'completed_at': datetime.now()
-    })
-    room.clean = True
-    db.session.commit()
-    return jsonify(error=False, msg=f'{room.block}栋{room.room}号已清洁完成')
 
-@api.route('/cleaner/complete_service/<int:service_id>', methods=['POST'])
-@login_required
-def cleaner_complete_service(service_id):
-    if current_user.role not in [1, 10]:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    from datetime import datetime
-    service = Service.query.get_or_404(service_id)
-    if service.type != 1:
-        return jsonify(error=True, msg='非清洁服务')
-    service.finish = 1
-    service.completed_at = datetime.now()
-    if service.hotel:
-        service.hotel.clean = True
-    db.session.commit()
-    return jsonify(error=False, msg='清洁服务已完成')
-
-@api.route('/admin/stats', methods=['GET'])
-@login_required
+@api.get('/admin/stats')
+@admin_only
 def admin_stats():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    from datetime import datetime, timedelta
-    today = datetime.now().date()
-
-    total_users = User.query.filter_by(role=0).count()
-    total_rooms = Hotel.query.count()
-    occupied_rooms = Hotel.query.filter_by(check=True).count()
-    dirty_rooms = Hotel.query.filter_by(check=False, clean=False).count()
-    available_rooms = Hotel.query.filter_by(check=False, clean=True).count()
-
-    clean_pending = Service.query.filter_by(type=1, finish=0).count()
-    medical_pending = Service.query.filter_by(type=2, finish=0).count()
-    clean_done = Service.query.filter_by(type=1, finish=1).count()
-    medical_done = Service.query.filter_by(type=2, finish=1).count()
-    clean_cancel = Service.query.filter_by(type=1, finish=2).count()
-    medical_cancel = Service.query.filter_by(type=2, finish=2).count()
-
-    today_services = Service.query.filter(Service.created_at >= datetime.combine(today, datetime.min.time())).count()
-    today_completed = Service.query.filter(
-        Service.finish == 1,
-        Service.completed_at >= datetime.combine(today, datetime.min.time())
-    ).count()
-
+    start = datetime.combine(local_now().date(), time.min)
+    end = start + timedelta(days=1)
+    result = {name: 0 for name in ('total_rooms', 'occupied_rooms', 'available_rooms', 'dirty_rooms')}
     blocks = {}
-    for block_name in ['A', 'B', 'C']:
-        b_total = Hotel.query.filter_by(block=block_name).count()
-        b_occupied = Hotel.query.filter_by(block=block_name, check=True).count()
-        b_dirty = Hotel.query.filter_by(block=block_name, check=False, clean=False).count()
-        b_available = Hotel.query.filter_by(block=block_name, check=False, clean=True).count()
-        blocks[block_name] = {
-            'total': b_total, 'occupied': b_occupied,
-            'dirty': b_dirty, 'available': b_available,
-            'occupancy_rate': round(b_occupied / b_total * 100, 1) if b_total > 0 else 0
-        }
+    for block, count, occupied, available in db.session.execute(select(
+        Hotel.block, func.count(), func.sum(case((Hotel.check.is_(True), 1), else_=0)),
+        func.sum(case((Hotel.check.is_(False) & Hotel.clean.is_(True), 1), else_=0)),
+    ).group_by(Hotel.block)):
+        occupied, available = int(occupied), int(available)
+        dirty = count - occupied - available
+        result['total_rooms'] += count
+        result['occupied_rooms'] += occupied
+        result['available_rooms'] += available
+        result['dirty_rooms'] += dirty
+        blocks[block] = {'total': count, 'occupied': occupied, 'available': available, 'dirty': dirty,
+                         'occupancy_rate': round(occupied / count * 100, 1)}
+    result['blocks'] = blocks
+    result['occupancy_rate'] = (round(result['occupied_rooms'] / result['total_rooms'] * 100, 1)
+                                if result['total_rooms'] else 0)
+    result['total_users'] = User.query.filter_by(role=0).count()
+    counts = {(kind, status): count for kind, status, count in db.session.execute(
+        select(Service.type, Service.finish, func.count()).group_by(Service.type, Service.finish))}
+    for kind, prefix in ((1, 'clean'), (2, 'medical')):
+        for status, suffix in ((0, 'pending'), (1, 'done'), (2, 'cancel')):
+            result[f'{prefix}_{suffix}'] = counts.get((kind, status), 0)
+    result['today_services'] = Service.query.filter(Service.created_at >= start, Service.created_at < end).count()
+    result['today_completed'] = Service.query.filter_by(finish=1).filter(
+        Service.completed_at >= start, Service.completed_at < end).count()
+    return jsonify(stats=result)
 
-    return jsonify(stats={
-        'total_users': total_users,
-        'total_rooms': total_rooms,
-        'occupied_rooms': occupied_rooms,
-        'dirty_rooms': dirty_rooms,
-        'available_rooms': available_rooms,
-        'occupancy_rate': round(occupied_rooms / total_rooms * 100, 1) if total_rooms > 0 else 0,
-        'clean_pending': clean_pending,
-        'medical_pending': medical_pending,
-        'clean_done': clean_done,
-        'medical_done': medical_done,
-        'clean_cancel': clean_cancel,
-        'medical_cancel': medical_cancel,
-        'today_services': today_services,
-        'today_completed': today_completed,
-        'blocks': blocks
-    })
 
-@api.route('/admin/trend', methods=['GET'])
-@login_required
+@api.get('/admin/trend')
+@admin_only
 def admin_trend():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
+    today = local_now().date()
+    first_day = today - timedelta(days=6)
+    start = datetime.combine(first_day, time.min)
+    end = datetime.combine(today + timedelta(days=1), time.min)
+    days = [first_day + timedelta(days=offset) for offset in range(7)]
 
-    from datetime import datetime, timedelta
-    today = datetime.now().date()
-    days = []
-    for i in range(6, -1, -1):
-        d = today - timedelta(days=i)
-        days.append(d)
+    def daily_counts(column, *conditions):
+        day = func.date(column)
+        counts = {str(key): count for key, count in db.session.execute(
+            select(day, func.count()).where(column >= start, column < end, *conditions).group_by(day))}
+        return [counts.get(value.isoformat(), 0) for value in days]
 
-    labels = [d.strftime('%m-%d') for d in days]
-    service_created = []
-    service_completed = []
+    return jsonify(trend={'labels': [day.strftime('%m-%d') for day in days],
+                          'service_created': daily_counts(Service.created_at),
+                          'service_completed': daily_counts(Service.completed_at, Service.finish == 1)})
 
-    for d in days:
-        day_start = datetime.combine(d, datetime.min.time())
-        day_end = datetime.combine(d + timedelta(days=1), datetime.min.time())
 
-        sc = Service.query.filter(Service.created_at >= day_start, Service.created_at < day_end).count()
-        service_created.append(sc)
-
-        sk = Service.query.filter(Service.finish == 1, Service.completed_at >= day_start, Service.completed_at < day_end).count()
-        service_completed.append(sk)
-
-    return jsonify(trend={
-        'labels': labels,
-        'service_created': service_created,
-        'service_completed': service_completed
-    })
-
-@api.route('/admin/users', methods=['GET'])
-@login_required
+@api.get('/admin/users')
+@admin_only
 def admin_list_users():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    search = request.args.get('search', '').strip()
-    role_filter = request.args.get('role')
-
-    query = User.query
+    query = select(User).options(joinedload(User.hotel)).order_by(User.id.desc())
+    search = inputs.text(request.args.get('search'), '搜索内容', 80, optional=True)
+    role = request.args.get('role')
     if search:
-        query = query.filter(
-            db.or_(User.name.like(f'%{search}%'), User.id_card.like(f'%{search}%'), User.phone.like(f'%{search}%'))
-        )
-    if role_filter is not None and role_filter != '':
-        query = query.filter_by(role=int(role_filter))
+        query = query.where(db.or_(User.name.contains(search, autoescape=True),
+                                   User.id_card.contains(search, autoescape=True),
+                                   User.phone.contains(search, autoescape=True)))
+    if role not in (None, ''):
+        query = query.filter_by(role=inputs.choice(role, '角色', ROLES))
+    users, pagination = page(query)
+    return jsonify(users=[user_info(user) for user in users], pagination=pagination)
 
-    users = query.order_by(User.id.desc()).all()
-    return jsonify(users=[{
-        'id': u.id,
-        'name': u.name,
-        'id_card': u.id_card,
-        'phone': u.phone,
-        'role': u.role,
-        'group_number': u.group_number,
-        'hotel': {'block': u.hotel.block, 'room': u.hotel.room} if u.hotel else None,
-        'created_at': u.created_at.strftime('%Y-%m-%d %H:%M') if u.created_at else ''
-    } for u in users])
 
-@api.route('/admin/users/<int:user_id>', methods=['PUT'])
-@login_required
+@api.post('/admin/users')
+@admin_only
+def admin_create_user():
+    data = payload()
+    group = inputs.integer(data.get('group_number'), '团号', optional=True)
+    role = inputs.choice(data.get('role', 0), '角色', ROLES)
+    if role == 0:
+        user = create_guest(data, group=group, require_phone=False)
+    else:
+        user = User(name=inputs.text(data.get('name'), '姓名', 50),
+                    id_card=inputs.text(data.get('id_card'), '登录账号', 20),
+                    phone=inputs.phone(data.get('phone'), optional=True),
+                    password=inputs.password(data.get('password')), role=role)
+    db.session.add(user)
+    commit_account_change()
+    return ok('用户已添加', user=user_info(user))
+
+
+@api.put('/admin/users/<int:user_id>')
+@admin_only
 def admin_update_user(user_id):
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    user = User.query.get_or_404(user_id)
-    data = request.get_json()
-
-    if 'name' in data:
-        user.name = data['name']
-    if 'phone' in data:
-        user.phone = data['phone']
+    data = payload()
+    user = locked(User, user_id)
     if 'role' in data:
-        user.role = int(data['role'])
+        role = inputs.choice(data['role'], '角色', ROLES)
+        if user.id == current_user.id and role != 10:
+            return conflict('不能修改当前登录管理员的角色')
+        if user.hotel_id is not None and role != 0:
+            return conflict('请先为该住客办理退房再修改角色')
+        user.role = role
+    if 'name' in data:
+        user.name = inputs.text(data['name'], '姓名', 50)
+    if 'phone' in data:
+        user.phone = inputs.phone(data['phone'], optional=True)
     if 'group_number' in data:
-        user.group_number = int(data['group_number']) if data['group_number'] else None
-
+        user.group_number = inputs.integer(data['group_number'], '团号', optional=True) if user.role == 0 else None
+    elif user.role != 0:
+        user.group_number = None
     db.session.commit()
-    return jsonify(error=False, msg='用户信息已更新')
+    return ok('用户信息已更新')
 
-@api.route('/admin/users/<int:user_id>', methods=['DELETE'])
-@login_required
+
+@api.delete('/admin/users/<int:user_id>')
+@admin_only
 def admin_delete_user(user_id):
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    user = User.query.get_or_404(user_id)
+    user = locked(User, user_id)
     if user.id == current_user.id:
-        return jsonify(error=True, msg='不能删除自己')
-
-    if user.hotel:
-        user.hotel.check = False
-        user.hotel.clean = False
-        user.hotel = None
-
+        return conflict('不能删除当前登录管理员')
+    if user.hotel_id is not None:
+        checkout(user)
     db.session.delete(user)
     db.session.commit()
-    return jsonify(error=False, msg='用户已删除')
+    return ok('用户已删除')
 
-@api.route('/admin/rooms', methods=['GET'])
-@login_required
+
+@api.get('/admin/rooms')
+@admin_only
 def admin_list_rooms():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    block_filter = request.args.get('block')
-    status_filter = request.args.get('status')
-
-    query = Hotel.query
-    if block_filter:
-        query = query.filter_by(block=block_filter)
-    if status_filter == 'occupied':
+    query = select(Hotel).order_by(Hotel.block, Hotel.room, Hotel.id)
+    block = inputs.text(request.args.get('block'), '楼栋', 20, optional=True)
+    status = request.args.get('status')
+    if block:
+        query = query.filter_by(block=block)
+    if status == 'occupied':
         query = query.filter_by(check=True)
-    elif status_filter == 'available':
+    elif status == 'available':
         query = query.filter_by(check=False, clean=True)
-    elif status_filter == 'dirty':
+    elif status == 'dirty':
         query = query.filter_by(check=False, clean=False)
-
-    rooms = query.order_by(Hotel.block, Hotel.room).all()
+    elif status:
+        raise InputError('房间状态无效')
+    rooms, pagination = page(query)
+    occupants = {user.hotel_id: user for user in db.session.scalars(
+        select(User).where(User.hotel_id.in_([room.id for room in rooms])))} if rooms else {}
     result = []
-    for r in rooms:
-        occupant = User.query.filter_by(hotel_id=r.id).first()
+    for room in rooms:
+        occupant = occupants.get(room.id)
         result.append({
-            'id': r.id,
-            'block': r.block,
-            'room': r.room,
-            'check': r.check,
-            'clean': r.clean,
-            'status': '已入住' if r.check else ('待清洁' if not r.clean else '空闲'),
-            'occupant': {'id': occupant.id, 'name': occupant.name, 'id_card': occupant.id_card} if occupant else None
+            'id': room.id, **room_info(room), 'check': room.check, 'clean': room.clean,
+            'status': '已入住' if room.check else ('空闲' if room.clean else '待清洁'),
+            'occupant': {'id': occupant.id, 'name': occupant.name, 'id_card': occupant.id_card} if occupant else None,
         })
-    return jsonify(rooms=result)
+    return jsonify(rooms=result, pagination=pagination)
 
-@api.route('/admin/rooms/<int:room_id>', methods=['PUT'])
-@login_required
+
+@api.put('/admin/rooms/<int:room_id>')
+@admin_only
 def admin_update_room(room_id):
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    room = Hotel.query.get_or_404(room_id)
-    data = request.get_json()
-
-    if 'clean' in data:
-        room.clean = data['clean']
-    if 'check' in data:
-        room.check = data['check']
-        if not data['check']:
-            user = User.query.filter_by(hotel_id=room.id).first()
-            if user:
-                user.hotel = None
-
+    data = payload()
+    if set(data) != {'clean'} or type(data['clean']) is not bool:
+        raise InputError('只能调整空房清洁状态，入住和退房请通过办理入口')
+    room = locked(Hotel, room_id)
+    if room.check:
+        return conflict('房间已入住，不能修改清洁状态')
+    room.clean = data['clean']
     db.session.commit()
-    return jsonify(error=False, msg='房间状态已更新')
+    return ok('房间状态已更新')
 
-@api.route('/admin/notices', methods=['GET'])
+
+def notice_info(notice):
+    return {'id': notice.id, 'title': notice.title, 'content': notice.content, 'type': notice.type,
+            'type_name': NOTICE_TYPES.get(notice.type, '未知'), 'time': date_text(notice.time)}
+
+
+def notices_query():
+    return select(Notice).order_by(Notice.time.desc(), Notice.id.desc())
+
+
+@api.get('/notices')
 @login_required
+def get_notices():
+    query = notices_query()
+    if current_user.role != 10:
+        query = query.where(Notice.type.in_((0, 1) if current_user.role in (1, 2) else (0,)))
+    return jsonify(notices=[notice_info(notice) for notice in db.session.scalars(query)])
+
+
+@api.get('/admin/notices')
+@admin_only
 def admin_list_notices():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
+    return jsonify(notices=[notice_info(notice) for notice in db.session.scalars(notices_query())])
 
-    notices = Notice.query.order_by(Notice.time.desc()).all()
-    type_map = {0: '客人可见', 1: '工作人员可见', 2: '仅管理员'}
-    return jsonify(notices=[{
-        'id': n.id,
-        'title': n.title,
-        'content': n.content,
-        'type': n.type,
-        'type_name': type_map.get(n.type, '未知'),
-        'time': n.time.strftime('%Y-%m-%d %H:%M') if n.time else ''
-    } for n in notices])
 
-@api.route('/admin/notices', methods=['POST'])
-@login_required
-def admin_create_notice():
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    data = request.get_json()
-    title = data.get('title', '').strip()
-    content = data.get('content', '').strip()
-    notice_type = data.get('type', 0)
-
-    if not title or not content:
-        return jsonify(error=True, msg='标题和内容不能为空')
-
-    notice = Notice(title=title, content=content, type=int(notice_type))
+def save_notice(notice, data):
+    notice.title = inputs.text(data.get('title', notice.title), '公告标题', 30)
+    notice.content = inputs.text(data.get('content', notice.content), '公告内容', 320)
+    notice.type = inputs.choice(data.get('type', notice.type), '公告范围', NOTICE_TYPES)
     db.session.add(notice)
     db.session.commit()
-    return jsonify(error=False, msg='公告发布成功')
 
-@api.route('/admin/notices/<int:notice_id>', methods=['PUT'])
-@login_required
+
+@api.post('/admin/notices')
+@admin_only
+def admin_create_notice():
+    save_notice(Notice(type=0), payload())
+    return ok('公告已发布')
+
+
+@api.put('/admin/notices/<int:notice_id>')
+@admin_only
 def admin_update_notice(notice_id):
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
+    save_notice(locked(Notice, notice_id), payload())
+    return ok('公告已更新')
 
-    notice = Notice.query.get_or_404(notice_id)
-    data = request.get_json()
 
-    if 'title' in data:
-        notice.title = data['title']
-    if 'content' in data:
-        notice.content = data['content']
-    if 'type' in data:
-        notice.type = int(data['type'])
-
-    db.session.commit()
-    return jsonify(error=False, msg='公告已更新')
-
-@api.route('/admin/notices/<int:notice_id>', methods=['DELETE'])
-@login_required
+@api.delete('/admin/notices/<int:notice_id>')
+@admin_only
 def admin_delete_notice(notice_id):
-    if current_user.role != 10:
-        return jsonify(error=True, msg='权限不足'), 403
-
-    notice = Notice.query.get_or_404(notice_id)
-    db.session.delete(notice)
+    db.session.delete(locked(Notice, notice_id))
     db.session.commit()
-    return jsonify(error=False, msg='公告已删除')
+    return ok('公告已删除')
+
+
+@api.get('/admin/settings')
+@admin_only
+def admin_get_settings():
+    ban = Config.query.filter_by(key='ban').first()
+    return jsonify(registration_enabled=not (ban and ban.value))
+
+
+@api.put('/admin/settings')
+@admin_only
+def admin_update_settings():
+    enabled = payload().get('registration_enabled')
+    if type(enabled) is not bool:
+        raise InputError('注册状态无效')
+    ban = db.session.scalar(select(Config).filter_by(key='ban').with_for_update())
+    if ban is None:
+        ban = Config(key='ban')
+        db.session.add(ban)
+    ban.value = int(not enabled)
+    db.session.commit()
+    return ok('已更新自助注册设置', registration_enabled=enabled)
