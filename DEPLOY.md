@@ -1,139 +1,102 @@
 # 部署指南
 
-## Docker 部署（推荐）
+## 前提
 
-### 前提条件
+- Docker Engine、Docker Compose 2.30+（支持 `env_file.format: raw`）。
+- 已有独立的 MySQL 8 或 MariaDB 10.11；应用容器与运行主机都能访问它。数据库不要暴露到公网。
+- 数据库账号需要对目标库执行 DDL（建表/索引/外键）的权限；首次启动时应用会自动运行 Alembic 迁移建库。
+- 生产环境用同宿主反向代理终止 HTTPS；Compose 默认只在宿主 `127.0.0.1:5000` 发布应用。
 
-- Docker
-- 已安装并运行的 MySQL 5.5+（或 MariaDB）
+## 1. 解包并配置
 
-### 快速开始（Docker Compose）
+在服务器将发布 tar 解压到新目录，从该目录执行下述命令。升级时保留旧部署、数据库备份以及旧 `.env.production`，将既有生产配置复制到新目录再按下表补齐，**不要**用示例覆盖真实配置。首次部署才从 `.env.example` 复制并填写 `.env.production`。配置文件仅运维账号可读（Unix 可执行 `chmod 600 .env.production`）；不提交、不放进发布包或镜像。Compose 按原样注入变量，不挂载文件；生产文件用 `KEY=value`，不要给值加引号，也不要在行尾加注释。从原先由 dotenv 读取的文件复制时，检查并去掉原本仅用于转义或插值的语法，确保传给应用的实际值不变。注意：在宿主机直接用 `python run.py` 运行时，`.env.<FLASK_ENV>` 文件会以 override 方式覆盖进程中同名变量；容器镜像内不含 dotenv 文件，以 Compose 注入的环境变量为准。
 
-```bash
-# 1. 配置环境变量
-cp .env.example .env.production
-# 编辑 .env.production，填写数据库连接信息和 SECRET_KEY
+| 变量 | 必需 | 默认值和说明 |
+|------|------|-------------|
+| `DB_USER` | 是 | 独立应用账号，无默认值 |
+| `DB_PASSWORD` | 是 | 无默认值；生产使用强密码 |
+| `SECRET_KEY` | 是 | 无默认值；首次生成强随机密钥（如 `openssl rand -hex 32`）；从未配置或曾用公开默认值时必须更换，换密钥会使已有会话失效 |
+| `DB_HOST` | 否 | `127.0.0.1`；容器中这是容器自己，不是宿主数据库地址 |
+| `DB_PORT` | 否 | `3306` |
+| `DB_NAME` | 否 | `hotel` |
+| `FLASK_ENV` | 否 | 镜像默认 `production`，本地默认 `development`；用于选择 dotenv 文件 |
+| `FLASK_DEBUG` | 否 | `false`；生产不要开启 |
+| `SESSION_COOKIE_SECURE` | 否 | `false`；生产通过 HTTPS 访问时必须设为 `true` |
+| `TRUSTED_PROXY_HOPS` | 否 | `0`；仅在应用端口受保护且可信反向代理覆盖转发头时，按实际拓扑设置（下例为 `1`） |
+| `RATELIMIT_STORAGE_URI` | 否 | `memory://`；多进程或多副本必须配置共享 Redis（例如 `rediss://redis.internal:6379/0`），保持内网访问并按需启用认证 |
 
-# 2. 构建并启动容器
-docker-compose up -d --build
+默认 Gunicorn 为单 worker、4 线程，同一进程共享内存限流计数；重启会重置。只有在配置共享 Redis 后才应增加 worker 或副本数。
 
-# 3. 首次部署需初始化数据库
-docker exec -it hotel-app mysql -h DB地址 -u DB用户 -p DB名 < hotel.sql
-```
+## 2. 数据库迁移（Alembic 自动执行）
 
-### 手动 Docker 部署
+数据库结构（DDL）与初始数据（DML）全部由 Alembic 版本脚本管理，位于 `migrations/versions/`：
 
-```bash
-# 1. 配置环境变量
-cp .env.example .env.production
-# 编辑 .env.production，填写数据库连接信息和 SECRET_KEY
+- `0001_initial`：创建 `config`、`hotel`、`notice`、`service`、`user` 表，预置空闲且已清洁的 A/B/C 房间和 `ban=0` 注册开关；不含任何账号或历史数据。
+- `0002_stay_and_service_ownership`：增加入住时间、服务请求人字段、同一房间单人占用唯一约束与房态查询索引。
 
-# 2. 构建镜像
-docker build -t hotel-app .
-
-# 3. 启动容器（挂载配置文件）
-docker run -d \
-  --name hotel-app \
-  -v $(pwd)/.env.production:/app/.env.production:ro \
-  -e FLASK_ENV=production \
-  -e FLASK_DEBUG=false \
-  -p 5000:5000 \
-  hotel-app
-
-# 4. 首次部署需初始化数据库
-docker exec -it hotel-app mysql -h DB地址 -u DB用户 -p DB名 < hotel.sql
-```
-
-### 访问
-
-- 首页：http://localhost:5000
-- 默认管理员：admin / admin
-
-### 常用命令
+应用每次启动（`docker compose up` 或 `python run.py`）都会自动按版本顺序升级到最新结构，等价于 Flyway 的 migrate-on-start；已应用的版本记录在库内 `alembic_version` 表，重复启动不会重复执行。多实例同时启动时通过 MySQL 咨询锁串行化。也可手动执行：
 
 ```bash
-# Docker Compose 命令
-docker-compose logs -f hotel-app          # 查看日志
-docker-compose restart hotel-app          # 重启
-docker-compose stop hotel-app             # 停止
-docker-compose down                       # 停止并删除容器
-
-# Docker 命令
-docker logs -f hotel-app          # 查看日志
-docker restart hotel-app          # 重启
-docker stop hotel-app             # 停止
-docker rm hotel-app               # 删除容器
+docker compose run --rm hotel-app flask --app run db-upgrade
 ```
 
-### 更新部署
+首次部署先创建空数据库（账号需具备该库的 DDL 权限）：
+
+```sql
+CREATE DATABASE hotel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+然后直接启动应用即可自动建库。**不要导入旧 `hotel.sql`**；旧库数据不做保留迁移，如需沿用的数据请在业务侧核对后通过 SPA 的用户管理重新录入。若目标库中残留旧版无迁移记录的结构表，先确认可清空，再 `DROP` 这些表后重启，让 Alembic 从 0001 完整执行；迁移中断时保持应用停止，按报错处理或从备份恢复后重试，不要手工补表。
+
+## 3. 构建、管理账号并启动
 
 ```bash
-# Docker Compose 方式
-git pull
-docker-compose up -d --build
-
-# 手动 Docker 方式
-git pull
-docker build -t hotel-app .
-docker stop hotel-app && docker rm hotel-app
-docker run -d \
-  --name hotel-app \
-  -v $(pwd)/.env.production:/app/.env.production:ro \
-  -e FLASK_ENV=production \
-  -e FLASK_DEBUG=false \
-  -p 5000:5000 \
-  hotel-app
+docker compose build --pull hotel-app
 ```
 
-### 环境变量
+新库没有默认账号。`create-admin` 在导入应用时会自动完成 Alembic 迁移，交互输入管理员姓名、登录账号及密码即可；开放公网访问前必须先用它创建首个管理员：
 
-| 变量名 | 必需 | 说明 | 默认值 |
-|--------|------|------|--------|
-| SECRET_KEY | 是 | Flask 密钥 | 无（必须设置） |
-| DB_HOST | 否 | 数据库地址 | 127.0.0.1 |
-| DB_PORT | 否 | 数据库端口 | 3306 |
-| DB_USER | 否 | 数据库用户 | root |
-| DB_PASSWORD | 否 | 数据库密码 | 123456 |
-| DB_NAME | 否 | 数据库名 | hotel |
-| FLASK_ENV | 否 | 环境类型 | development |
-| FLASK_DEBUG | 否 | 调试模式 | false |
+```bash
+docker compose run --rm hotel-app flask --app run create-admin
+```
 
-### 生产环境注意事项
+轮换管理员密码时把 `ADMIN_ACCOUNT` 换成实际登录账号，密码按提示输入，不传入命令行：
 
-1. **安全配置**
-   - 必须修改 `SECRET_KEY` 为强随机字符串
-   - 必须修改数据库密码
-   - 建议使用独立的数据库用户，限制权限
+```bash
+docker compose run --rm hotel-app flask --app run set-password ADMIN_ACCOUNT
+```
 
-2. **性能优化**
-   - 默认使用 4 个 gunicorn worker，可根据 CPU 核心数调整
-   - 如需调整，修改 Dockerfile 中的 `--workers` 参数
+应用启动与检查：
 
-3. **日志管理**
-   - 应用日志输出到标准输出，可通过 `docker logs` 查看
-   - 建议配置日志收集系统（如 ELK Stack）
+```bash
+docker compose up -d hotel-app
+docker compose ps
+docker compose logs --tail=100 hotel-app
+curl --fail http://127.0.0.1:5000/healthz
+```
 
-4. **数据库初始化**
-   - 首次部署必须执行数据库初始化
-   - 后续更新无需重复执行
+`/healthz` 探测实际数据库连接及所需 schema；非成功响应需查容器日志、数据库连通性和 Alembic 迁移输出，不是通过重建容器就能修复。修改 `.env.production` 后用 `docker compose up -d --force-recreate hotel-app` 重新注入变量，单纯 `restart` 不会载入新配置。
 
-5. **配置文件管理**
-   - `.env.production` 文件包含敏感信息，不要提交到版本库
-   - 建议使用配置管理工具或密钥管理服务
-   - 容器启动时会自动加载 `/app/.env.production` 文件
+## 4. 接入 HTTPS 反向代理
 
-### 故障排查
+为正式域名配置证书，HTTP 重定向到 HTTPS。将同宿主代理的上游指向 `http://127.0.0.1:5000`，不要向公网开放 `5000` 或数据库端口。仅当此反向代理是唯一入站路径、且会覆盖客户端提供的转发头时，才设置 `TRUSTED_PROXY_HOPS=1`。单层 Nginx 的 HTTPS 虚拟主机示例：
 
-1. **容器无法启动**
-   - 检查日志：`docker logs hotel-app`
-   - 确认 `.env.production` 文件存在且配置正确
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:5000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Port $server_port;
+}
+```
 
-2. **数据库连接失败**
-   - 确认数据库服务已启动
-   - 检查数据库连接信息是否正确
-   - 确认数据库用户有访问权限
+确认 `SESSION_COOKIE_SECURE=true`。通过 HTTPS 验证管理员登录、实际客户端限流以及 SPA 导航；反向代理应将 SPA 路径和 `/api` 都转给应用。
 
-3. **配置文件未生效**
-   - 确认 `FLASK_ENV=production` 已设置
-   - 确认 `.env.production` 文件已正确挂载
-   - 检查容器内文件：`docker exec -it hotel-app cat /app/.env.production`
+## 升级后的业务变化
+
+- 旧 Flask-Admin 后台不再提供入口，管理员从同一个 SPA 登录。`/api` 的写请求需要 CSRF 令牌，退出登录使用 POST。
+- 入住时间独立记录；同一房间不能同时分给两名住客。退房后的房间需完成清洁才能再次分配。
+- 服务请求按请求人而非房号归属；换住客不泄露旧住客记录。匿名历史不归给新住客，删除账号后保留服务记录但清除请求人关联。
+- 自助注册不再允许填写团号；管理员可分配团号、关闭注册或按新版 CSV 模板批量导入，并为每条记录指定初始密码。

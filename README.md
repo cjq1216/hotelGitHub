@@ -20,10 +20,10 @@
 
 | 角色 | 编号 | 说明 |
 |------|------|------|
-| 住客 | 0 | 可自行注册，或由管理员/团长创建 |
+| 住客 | 0 | 可自行注册，或由管理员创建 |
 | 清洁工 | 1 | 由管理员创建，负责处理清洁服务请求 |
 | 医务人员 | 2 | 由管理员创建，负责处理医疗服务请求 |
-| 管理员 | 10 | 预置账号，系统最高权限 |
+| 管理员 | 10 | 首个账号由部署人员创建，拥有系统管理权限 |
 
 ---
 
@@ -33,14 +33,14 @@
 
 | 功能 | 说明 |
 |------|------|
-| 自行注册 | 填写姓名、身份证号、手机号、密码即可注册（团号选填） |
+| 自行注册 | 启用自助注册后，可用姓名、身份证号、手机号和密码注册；团号由管理员分配 |
 | 入住/退房 | 可申请入住空房间，也可主动退房 |
 | 服务请求 | 入住后可提交清洁或医疗服务请求 |
-| 服务记录 | 查看自己的服务请求历史，可取消未处理的请求 |
+| 服务记录 | 查看自己的服务请求历史，可取消尚未处理且允许取消的请求 |
 | 修改密码 | 修改登录密码 |
-| 查看公告 | 查看"客人可见"和"工作人员可见"的公告 |
+| 查看公告 | 查看面向所有登录用户的公告 |
 | 个人资料 | 查看和修改姓名、手机号 |
-| 团员管理 | 同一团号的住客可互相添加团员、导入团员 CSV |
+| 团员管理 | 有团号的住客可查看本团姓名与房间、添加本团住客；不展示证件号和手机号 |
 
 ### 清洁工（角色 1）
 
@@ -49,7 +49,7 @@
 | 清洁工作台 | 登录后直接看到两类任务：退房待清洁房间、住客清洁服务请求 |
 | 标记清洁完成 | 对待清洁房间一键标记完成 |
 | 处理服务请求 | 对住客提交的清洁服务请求逐条完成 |
-| 查看公告 | 查看"客人可见"和"工作人员可见"的公告 |
+| 查看公告 | 查看面向所有登录用户或工作人员的公告 |
 | 修改密码 | 修改登录密码 |
 
 ### 医务人员（角色 2）
@@ -57,8 +57,8 @@
 | 功能 | 说明 |
 |------|------|
 | 医疗管理 | 查看并处理住客提交的医疗服务请求 |
-| 服务记录 | 查看自己处理过的医疗服务历史 |
-| 查看公告 | 查看"客人可见"和"工作人员可见"的公告 |
+| 服务记录 | 查看医疗服务的历史记录 |
+| 查看公告 | 查看面向所有登录用户或工作人员的公告 |
 | 修改密码 | 修改登录密码 |
 
 ### 管理员（角色 10）
@@ -66,11 +66,11 @@
 | 功能 | 说明 |
 |------|------|
 | 数据总览 | 实时仪表盘：住客统计、入住率、服务处理统计、按楼栋房间分布、近 7 天趋势图（自动刷新） |
-| 用户管理 | 查看/搜索/筛选所有用户，手动添加任意角色用户，编辑用户信息，删除用户 |
-| 房间管理 | 查看所有房间状态（已入住/空闲/待清洁），按楼栋/状态筛选，为游客办理入住（身份证号关联或自动新增），为游客办理退房，标记房间清洁 |
-| 公告管理 | 发布/编辑/删除公告，设置三种可见范围（客人可见/工作人员可见/仅管理员） |
+| 用户管理 | 分页搜索、创建、编辑、删除用户，管理团号与自助注册开关 |
+| 房间管理 | 按楼栋、状态分页筛选，可自动分房或指定干净空房；支持代办退房和标记已清洁 |
+| 公告管理 | 发布、编辑、删除公告并设置可见范围 |
 | 服务记录 | 查看所有服务请求（清洁/医疗），包含状态、时间、完成时间 |
-| CSV 导入 | 批量导入住客用户（从 CSV 文件） |
+| CSV 导入 | 按模板批量导入住客，每条记录填写初始密码 |
 
 ---
 
@@ -78,7 +78,7 @@
 
 | 类型值 | 含义 | 可见角色 |
 |--------|------|----------|
-| 0 | 客人可见 | 住客、清洁工、医务人员、管理员 |
+| 0 | 所有登录用户 | 住客、清洁工、医务人员、管理员 |
 | 1 | 工作人员可见 | 清洁工、医务人员、管理员 |
 | 2 | 仅管理员 | 仅管理员 |
 
@@ -88,144 +88,55 @@
 
 | 层级 | 技术 |
 |------|------|
-| 后端 | Python 3.9+ / Flask / Flask-Login / Flask-SQLAlchemy |
-| 前端 | Vue 3 / Vue Router 4 / Tailwind CSS (CDN) / Axios / Chart.js |
-| 数据库 | MySQL 5.5+ / MariaDB |
-| 部署 | Docker |
+| 后端 | Python 3.12 / Flask 3 / Flask-Login / Flask-SQLAlchemy / Flask-WTF（CSRF）/ Flask-Limiter（限流） |
+| 前端 | Vue 3 SPA（无构建步骤），Vue Router / Axios / Chart.js / Tailwind 全部本地化于 `app/static/vendor/`，离线可用 |
+| 数据库 | MySQL 8 / MariaDB 10.11，Alembic 迁移（启动时自动升级到最新版本） |
+| 部署 | Docker Compose + Gunicorn，同宿主 HTTPS 反向代理 |
 
 ---
 
-## 默认账号
+## 本地开发
 
-| 角色 | 身份证号 | 密码 |
-|------|----------|------|
-| 管理员 | admin | admin |
-
----
-
-## 快速启动（本地开发）
-
-### 前提条件
-
-- Python 3.9+
-- MySQL 5.5+ 或 MariaDB
-
-### 步骤
+准备 Python 3.12、MySQL 8 或 MariaDB 10.11。
 
 ```bash
-# 1. 克隆项目
-git clone <repository-url>
-cd hotelGitHub
-
-# 2. 创建虚拟环境
-python -m venv venv
-venv\Scripts\activate        # Windows
-source venv/bin/activate     # Linux/Mac
-
-# 3. 安装依赖
+python -m venv .venv
+# Windows PowerShell：.venv\Scripts\Activate.ps1
+# Linux/macOS：source .venv/bin/activate
 pip install -r requirements.txt
 
-# 4. 配置环境变量
 cp .env.example .env.development
-# 编辑 .env.development，修改 DB_PASSWORD 为你的数据库密码
-
-# 5. 创建数据库并导入数据
-mysql -uroot -p -e "CREATE DATABASE hotel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-mysql -uroot -p hotel < hotel.sql
-
-# 6. 启动
-python run.py
+# 编辑 .env.development：填入 DB_USER、DB_PASSWORD 和强随机 SECRET_KEY。
+# 先创建空数据库（见 DEPLOY.md），启动时 Alembic 自动建表并预置房间。
+flask --app run create-admin
+flask --app run run
 ```
 
-访问 http://localhost:5000，默认管理员：admin / admin
+访问 <http://127.0.0.1:5000>，使用刚创建的管理员账号登录。新库没有默认账号。
+
+运行回归测试（SQLite 内存库，不需要 MySQL）：
+
+```bash
+python -m unittest tests.test_hotel
+```
 
 ### 常见问题
 
 - **mysqlclient 安装失败**：需要先安装系统依赖
-  - Windows：安装 [Visual C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-  - Linux：`sudo apt-get install python3-dev default-libmysqlclient-dev build-essential`
-  - Mac：`brew install mysql-connector-c`
-- **端口被占用**：修改 `run.py` 中的端口号，或关闭占用 5000 端口的进程
+  - Windows：优先使用 Python 3.12 对应的预编译 wheel
+  - Debian/Ubuntu：`sudo apt-get install python3-dev default-libmysqlclient-dev build-essential pkg-config`
+  - macOS：`brew install mysql-client pkg-config`（必要时将该客户端的 `lib/pkgconfig` 目录加入 `PKG_CONFIG_PATH`）
+- **端口被占用**：`flask --app run run --port 5001`
 
 ---
 
 ## Docker 部署（生产）
 
-### 1. 准备环境变量
+详见 [部署指南](DEPLOY.md)：DDL 与初始数据全部由 Alembic 版本脚本管理，应用启动时自动把空库升级到最新结构；不要导入旧 `hotel.sql`，旧数据不做保留迁移。
 
-```bash
-cp .env.example .env.production
-```
+管理员从同一个 SPA 登录，不再使用旧 Flask-Admin 入口。`/healthz` 检查数据库连接和表结构；`/api` 的写请求需要 CSRF 令牌，退出登录使用 POST；登录/注册有请求频率限制。
 
-编辑 `.env.production`，修改数据库连接信息：
-
-```ini
-FLASK_ENV=production
-SECRET_KEY=your-secret-key
-DB_HOST=你的MySQL地址
-DB_PORT=3306
-DB_USER=hotel_user
-DB_PASSWORD=你的密码
-DB_NAME=hotel
-```
-
-### 2. 构建镜像
-
-```bash
-docker build -t hotel-app .
-```
-
-### 3. 启动容器
-
-```bash
-docker run -d \
-  --name hotel \
-  --env-file .env.production \
-  -p 5000:5000 \
-  hotel-app
-```
-
-### 4. 初始化数据库（首次部署）
-
-```bash
-docker exec -it hotel mysql -h 你的MySQL地址 -u hotel_user -p hotel < hotel.sql
-```
-
-### 5. 访问
-
-- 首页：http://localhost:5000
-- 默认管理员：admin / admin
-
-### 常用命令
-
-```bash
-docker logs -f hotel          # 查看日志
-docker restart hotel          # 重启
-docker stop hotel             # 停止
-docker rm hotel               # 删除容器
-```
-
-### 更新部署
-
-```bash
-git pull
-docker build -t hotel-app .
-docker stop hotel && docker rm hotel
-docker run -d --name hotel --env-file .env.production -p 5000:5000 hotel-app
-```
-
----
-
-## 环境变量
-
-| 变量名 | 必需 | 说明 | 默认值 |
-|--------|------|------|--------|
-| SECRET_KEY | 是 | Flask 密钥 | 1frMFuWRVPV1 |
-| DB_HOST | 否 | 数据库地址 | 127.0.0.1 |
-| DB_PORT | 否 | 数据库端口 | 3306 |
-| DB_USER | 否 | 数据库用户 | root |
-| DB_PASSWORD | 否 | 数据库密码 | 123456 |
-| DB_NAME | 否 | 数据库名 | hotel |
+同一房间不能分配给多个住客；退房后完成清洁才可再次分配。服务请求随请求人而不是房号归属，换住客不会共享历史。
 
 ---
 
@@ -234,32 +145,41 @@ docker run -d --name hotel --env-file .env.production -p 5000:5000 hotel-app
 ```
 hotelGitHub/
 ├── app/
-│   ├── __init__.py          # 应用初始化、数据库配置、CSRF
+│   ├── __init__.py          # 应用工厂：配置、CSRF、限流、健康检查、SPA 入口
 │   ├── api/
-│   │   ├── __init__.py      # 所有 API 路由
+│   │   ├── __init__.py      # 全部 /api JSON 路由
+│   │   ├── inputs.py        # 集中入参校验（InputError → HTTP 400）
 │   │   └── model.py         # 数据模型（User/Hotel/Service/Notice/Config）
-│   ├── route/
-│   │   ├── user.py          # 页面路由（SPA 入口）
-│   │   └── admin.py         # Flask-Admin 后台
+│   ├── cli.py               # create-admin / set-password / db-upgrade 命令
+│   ├── dbmigrate.py         # Alembic 程序化入口（启动时自动 upgrade head）
+│   ├── extensions.py        # Flask-Limiter 实例与认证限流
 │   ├── templates/
-│   │   ├── base.html        # 基础模板（CDN 引入）
+│   │   ├── base.html        # 基础模板（引用本地静态资源）
 │   │   └── app.html         # Vue SPA 入口
 │   └── static/
-│       ├── css/app.css      # 自定义样式
-│       └── js/
-│           ├── api.js       # Axios 封装、拦截器
-│           ├── store.js     # 响应式状态管理
-│           └── app.js       # Vue 组件、路由、全部页面
-├── .env.production          # 生产环境配置
+│       ├── css/app.css      # 设计令牌与组件样式
+│       ├── js/
+│       │   ├── api.js       # Axios 封装、CSRF 刷新、Toast
+│       │   ├── store.js     # 会话状态
+│       │   └── app.js       # Vue 组件、路由、全部页面
+│       ├── vendor/          # Vue/Router/Axios/Chart.js 本地化 + Tailwind 离线编译产物
+│       └── template.csv     # CSV 批量导入模板
+├── migrations/              # Alembic 版本迁移（DDL+DML，禁止改历史版本）
+├── tests/                   # unittest 业务回归（SQLite 内存库）
+├── alembic.ini              # Alembic 配置
+├── .env.example             # 不含真实凭据的配置示例
 ├── requirements.txt         # Python 依赖
-├── run.py                   # 应用入口
-├── hotel.sql                # 数据库初始化脚本
-├── Dockerfile               # Docker 镜像配置
+├── run.py                   # dotenv 加载与 WSGI 入口
+├── Dockerfile               # 生产镜像（Gunicorn）
+├── docker-compose.yml       # Compose 编排（仅发布 127.0.0.1:5000）
+├── DEPLOY.md                # 生产部署指南
 └── README.md
 ```
+
+遗留文件说明：`hotel.sql`（旧版 dump，仅作历史存档，勿导入）、`config.ini`（与本项目无关的旧 uwsgi 配置）、`order-state.txt`（描述代码中不存在的订单状态）均不参与部署与运行。
 
 ---
 
 ## 许可证
 
-MIT License
+MIT License，全文见 [LICENSE](LICENSE)。第三方前端库许可证见 `app/static/vendor/LICENSES.txt`。

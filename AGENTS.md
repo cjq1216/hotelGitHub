@@ -1,95 +1,80 @@
 # AGENTS.md
 
-> 酒店管理系统。Python 3.9 + Flask + Flask-Login + Flask-Admin + Flask-SQLAlchemy + MySQL (`mysqlclient`)。
->
-> 本文件只记"不看代码就发现不了"的事实,改之前先读对应行号。
+> 酒店管理系统。Python 3.12 + Flask 3 + Flask-Login + Flask-SQLAlchemy + Alembic + MySQL (`mysqlclient`)。
+> 前端为 Vue 3 SPA（无构建步骤），全部静态资源本地化在 `app/static/vendor/`，禁止重新引入 CDN。
+> 本文件只记"不看代码就发现不了"的事实。历史版描述的是 2026-11 之前的旧系统，旧 Flask-Admin、
+> `app/route/`、`app/api/util.py`、`/api/clear_database`、明文密码均已删除，勿按旧描述行事。
 
 ## 启动
 
 ```bash
-pip install -r requirements.txt          # mysqlclient 需系统装 default-libmysqlclient-dev / gcc / pkg-config,见 Dockerfile
-mysql -uroot -p hotel < hotel.sql        # 首次初始化,或改用 /api/clear_database (见"安全陷阱")
-python run.py                            # debug=True, 监听 0.0.0.0:5000
+pip install -r requirements.txt
+# 先建空库: CREATE DATABASE hotel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+flask --app run create-admin      # 交互创建首个管理员（启动时自动跑 Alembic 迁移）
+python run.py                     # 本地开发，仅监听 127.0.0.1:5000
 ```
 
-环境变量(都有默认值,见 `app/__init__.py:13-19`):`SECRET_KEY`、`DB_HOST`、`DB_USER`、`DB_PASSWORD`、`DB_NAME`。
+生产必需环境变量：`SECRET_KEY`、`DB_USER`、`DB_PASSWORD`（可为空串但必须存在）；
+可选：`DB_HOST/DB_PORT/DB_NAME/SESSION_COOKIE_SECURE/TRUSTED_PROXY_HOPS/RATELIMIT_STORAGE_URI`。
+`run.py` 按 `FLASK_ENV` 加载 `.env.<flask_env>`（override=True，文件值优先于进程值）。
+
+## 数据库迁移（唯一 DDL/DML 入口）
+
+- `migrations/versions/0001_initial.py`：全部表结构 + A/B/C 181 间房间 + `ban=0` 种子。
+- `migrations/versions/0002_stay_and_service_ownership.py`：checkin_at、requester_id、单房单人唯一约束。
+- 应用启动时 `create_app()` 自动 `upgrade head`（MySQL 下用 GET_LOCK 串行化，见 `app/dbmigrate.py`）。
+- **必须用 `engine.begin()` 提交**：MySQL DDL 隐式提交而 `alembic_version` 写入在事务内，
+  用 `connect()` 会在退出时回滚版本标记，导致重启重跑迁移报 Duplicate column（已踩过）。
+- 不要恢复使用 `hotel.sql`（仅存档，勿导入）。新结构改动一律新增版本文件，不改历史文件。
 
 ## 目录与入口
 
-- `run.py` → 导入 `app` 包;WSGI callable 是 `app` (`app = Flask(__name__)`,`app/__init__.py:12`)
-- `app/route/user.py` 蓝图名 **`apple`**,前缀 `/user/*`
-- `app/route/admin.py` Flask-Admin,前缀 `/admin/*`
-- `app/api/__init__.py` 蓝图名 `api`,前缀 `/api/*`
-- `app/api/model.py` 模型:`User` / `Hotel` / `Service` / `Notice` / `Config`
-- `app/api/util.py` 工具:验证码目录、UA 识别、网易云信短信(硬编码 `APP_KEY`/`APP_SECRET`,`util.py:10-11`)
-- `app/templates/`、`app/static/`(含 jQuery 1.11.3、Bootstrap)
-- `hotel.sql` MariaDB 5.5 dump,5.5+ 可用
-- `DEPLOY.md` 完整 Docker 部署流程
-
-## 路由速查
-
-- `/` 首页(开放)
-- `/user/{login,regist,checkin,service,checkclean,checkgroup,checkmedical,changepw,notice,logout}`
-- `/api/{login,regist,logout,check_in,check_out,service,changepw,enter,clear_database}`
-- `/admin/...` Flask-Admin,要求 `current_user.role == 10`
+- `app/__init__.py`：应用工厂 `create_app(config=None)`；测试注入 config 跳过迁移与环境变量。
+- `app/api/__init__.py`：全部 `/api` JSON 接口；`app/api/inputs.py`：集中入参校验（InputError→400）。
+- `app/cli.py`：`create-admin` / `set-password` / `db-upgrade`。
+- `app/static/js/app.js`：所有 Vue 组件与路由（单文件 SPA）；`store.js` 会话状态；`api.js` Axios+CSRF。
+- `app/templates/` 仅剩 `base.html`/`app.html`；其余旧服务端模板已删除。
 
 ## 业务约定
 
-- `User.id_card` 既是登录账号也是业务字段:`user.py:29-30` 用 `id_card[0]` 当楼栋(block)、`id_card[1]` 当房号百位
-- `User.role`: `10` = 管理员,`0` = 普通用户
-- `Service.type`: `1` = 清洁,`2` = 医疗
-- `Notice.type`: `0` 普通用户可见,`1` 管理员可见
-- `Config` 表 `key='ban'`,值非 0 即禁止注册
-- 房间分配:`check_in` 找 `check=False and clean=True` 的第一间
-- 订单状态码见 `order-state.txt`(0 未接 / 1 已接待付款 / 2 已付待返款 / 3 已返待评价 / 4 已评待确认 / 5 已确认,`1x` 申诉中)。**代码里没有 Order 模型**,这份文档描述的是外部/规划中的状态,与本仓库代码不同步
+- `User.role`：0 住客 / 1 清洁 / 2 医疗 / 10 管理员；登录账号是 `id_card`（住客为 18 位证件号，员工可为自定义账号）。
+- 房间状态：`check=1` 已入住；`check=0,clean=1` 空闲可分配；`check=0,clean=0` 待清洁。退房后置待清洁，须清洁完成才能再分配。
+- `user.hotel_id` 有唯一索引：一房一人。服务按 `requester_id` 归属，不按房号。
+- `Service.type` 1 清洁 / 2 医疗；`finish` 0 待处理 / 1 已完成 / 2 已取消。
+- `Notice.type` 0 所有登录用户 / 1 工作人员及管理员 / 2 仅管理员。
+- `Config.key='ban'` 非 0 禁止自助注册；管理端开关走 `/api/admin/settings`。
+- 时间统一 `Asia/Shanghai` 墙钟（`model.local_now()`），DATETIME 存库；勿改回服务器时区。
 
-## 跨蓝图耦合(改了会断)
+## 前端契约（改后端必对照）
 
-- `app/api/__init__.py:20,30,32,42,45,51,99,115,117,119` 全用 `url_for('apple.xxx')`,**不要改 `user.py` 里的蓝图名 `apple`**
-- `app/route/admin.py:43` 的 `inaccessible_callback` 写 `url_for('.login')` —— 这是 admin 蓝图内的 `login`,**但 admin 没注册 `login` 端点**;会 404,只是因为 `MyView.index` 先重定向到 `apple.login` 才没暴露
+- 写请求都要 `X-CSRFToken`（meta 标签 + `/api/csrf` 刷新，400 `code:'csrf_failed'` 时前端自动重试一次）。
+- 错误用真实 HTTP 状态码（400/401/403/409）+ `{error:true,msg}`；列表接口带 `pagination:{page,pages,total,per_page}`。
+- 退出是 `POST /api/logout`；`/healthz` 探测 DB 连接与 0002 列存在性。
+- Tailwind 是离线编译产物 `app/static/vendor/tailwind-3.4.17.css`，改 app.js 里的工具类后必须重新编译：
+  `npx tailwindcss@3.4.17 -i input.css -o app/static/vendor/tailwind-3.4.17.css --minify`，
+  其中 input.css 为 `@tailwind base;` + `@tailwind utilities;`，content 指向
+  `app/static/js/*.js` 与 `app/templates/{base,app}.html`，theme 需保留 primary 色阶（50–900）。
 
-## 依赖缺失
+## 安全红线
 
-- `requirements.txt` 列了 `flask`/`flask-login`/`flask-sqlalchemy`/`mysqlclient`/`flask-admin`,但 `app/api/util.py:8` 用了 `requests`,**缺 `requests` 条目**,`pip install -r requirements.txt` 后会 ImportError
+- 密码必须 `set_password`（werkzeug hash），任何接口不得回传密码字段。
+- 团员列表只返回姓名/房间，不得回传证件号、手机号。
+- CSV 导入仅管理员，≤200 行，逐行校验并整批回滚；模板五列：姓名,身份证号,手机号,团号,初始密码。
+- 登录/注册/团员添加有 Flask-Limiter 限额；多实例部署必须配 `RATELIMIT_STORAGE_URI`（Redis），
+  否则保持 gunicorn 单 worker（Dockerfile 已固定 `--workers 1 --threads 4 --preload`）。
 
-## 已知代码陷阱(改前先看)
+## 测试
 
-- `app/api/model.py:7-9` 模块顶部自己又建了一次 `Flask(__name__)` 并硬编码 `mysql://root:123456@127.0.0.1/hotel`;实际运行时 `app/__init__.py:24` 的 `db.init_app(app)` 会覆盖它。**真实 URI 以 `app/__init__.py` 为准**,不要被 model.py 的字面量骗了
-- `app/api/util.py:1` `from werkzeug.contrib.cache import SimpleCache` —— **Werkzeug 1.0+ 已删除 `werkzeug.contrib`**,升级 Werkzeug 会直接 ImportError。且 `werkzeug` 本身未列入 `requirements.txt`(隐式被 Flask 拉入)
-- `app/api/__init__.py:111-115` CSV 批量导入用户用裸 `try/except` 吞所有异常,且 `db.session.add` 在 try 块里、commit 在 try 里,失败**不回滚**,脏 user 仍会落库
-- `app/api/model.py:18` `password = db.String(32)`,**明文存储、无 hash、无 `set_password`**
-- `app/api/model.py:17` `phone = db.Integer`,中国 11 位手机号约 1.4e10,接近 32 位 int 上限;`api/__init__.py:111` 用 `int(line[2])` 解析,异常输入会爆
-- `app/route/admin.py:24,26` 引用 `user.authentication` —— **User 模型里没有这个字段**;线上点会 AttributeError
-- `app/api/util.py:18` 验证码路径写死 `os.getcwd() + '/app/static/codes'`;从非仓库根启动会读错目录
-
-## 安全陷阱(高优先级)
-
-- `/api/clear_database` **无任何鉴权**(`app/api/__init__.py:121-137`),GET 即触发 `db.drop_all()` + 重建 + 灌入默认 `admin/admin` 与 A/B/C 楼栋房间。**线上必须摘掉这个路由或加锁**
-- `/api/enter`(CSV 批量建用户)仅 `login_required`,**不校验 `role`**,任意已登录用户都能造账号
-- `/api/regist`、`/api/login` 无频率限制、无验证码(验证码目录 `app/static/codes/` 不存在时 `util.py:21` 会 IndexError)
-- 默认 `SECRET_KEY = '1frMFuWRVPV1'`(`app/__init__.py:13`),默认 DB 密码 `123456`,**生产必须覆盖**
-
-## 仓库不一致(别被表象误导)
-
-- 根 `README.md` 只有 `# Hotel` 一行;**真信息在 `DEPLOY.md`**
-- 根 `config.ini` 是 uwsgi 配置,`chdir = /root/earn/earn/` —— **与本项目无关,历史遗留**;别用它做本项目的 uwsgi 部署
-- `DEPLOY.md` 里 requirements 写的是固定版本(Flask 2.0.3 等),**实际 `requirements.txt` 完全未固定**
-- `.gitignore` 没排除 `__pycache__`/`.pyc`,仓库里有 `app/__init__.pyc`、`app/route/*.pyc` 等,改代码时一起清掉即可
-- 仓库根有一份 GBK 编码的中文名 CSV(`����.csv`),git 当二进制;不要在 diff 里改它的文件名,会再次变 mojibake
-
-## 测试 / Lint / CI
-
-- **无 `tests/` 目录、无测试、无 CI、无 lint / format / typecheck 配置、无 pre-commit**。改完代码请手动 `python run.py` 起服务,用浏览器或 curl 走一遍相关路由(尤其是改了 `app/api/__init__.py` 的 `url_for` 引用时)
+- `python -m unittest tests.test_hotel`：SQLite 内存库，覆盖入住/退房/清洁/服务归属/CSRF/CSV/权限。
+- 无 CI；改 API 契约时同步更新该测试与上面"前端契约"。
 
 ## Docker
 
-- `docker build -t hotel-app .`,容器监听 **5000**,`DEPLOY.md` 推荐主机端口 **5001**
-- `docker-compose.yml` 模板在 `DEPLOY.md` §4.3
-- 注意 `DEPLOY.md` 里说 `--link mysql-hotel:mysql` 是旧写法,新 Compose 已被移除,现网请用 network
+- `docker compose build && docker compose up -d`；仅发布 `127.0.0.1:5000`，HTTPS 由宿主反代终止。
+- `.env.production` 经 `env_file` 注入，不挂载进镜像；`.dockerignore` 已排除敏感与无关文件。
 
 ## 不要做的事
 
-- 别在没读完 `app/api/__init__.py` 的 `url_for` 之前重命名 `apple` 蓝图
-- 别把 `User.password` 当 hash 字段处理(现网代码没 hash)
-- 别给 `/api/clear_database` 直接加 `login_required` 就以为修好 —— 现网初始化可能依赖它,改前先确认有 `hotel.sql` 替代
-- 别在升级 Werkzeug 之前不动 `app/api/util.py:1`
+- 不要恢复 `/api/clear_database` 或任何 drop_all 初始化路径。
+- 不要在模板里重新引入 CDN（服务器可能离线）。
+- 不要手工改库结构绕过 Alembic；`alembic_version` 表是唯一事实源。
