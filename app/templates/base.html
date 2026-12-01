@@ -5,47 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{% block title %}酒店管理系统{% endblock %}</title>
-    
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        primary: {
-                            50: '#eff6ff',
-                            100: '#dbeafe',
-                            200: '#bfdbfe',
-                            300: '#93c5fd',
-                            400: '#60a5fa',
-                            500: '#3b82f6',
-                            600: '#2563eb',
-                            700: '#1d4ed8',
-                            800: '#1e40af',
-                            900: '#1e3a8a',
-                        }
-                    }
-                }
-            }
-        }
-    </script>
-    
-    <!-- 自定义样式 -->
+    <meta name="theme-color" content="#102c2b">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/tailwind-3.4.17.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
-<body class="bg-gray-50 min-h-screen">
+<body>
     {% block body %}{% endblock %}
-    
-    <!-- Vue 3 -->
-    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-    <!-- Vue Router 4 -->
-    <script src="https://unpkg.com/vue-router@4/dist/vue-router.global.prod.js"></script>
-    <!-- Axios -->
-    <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
-    <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    
+    <script defer src="{{ url_for('static', filename='vendor/vue-3.5.22.global.prod.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='vendor/vue-router-4.5.1.global.prod.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='vendor/axios-1.16.0.min.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='vendor/chart-4.5.0.umd.min.js') }}"></script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

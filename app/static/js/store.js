@@ -1,6 +1,6 @@
 // app/static/js/store.js
 
-const { reactive, computed } = Vue;
+const { reactive } = Vue;
 
 const store = reactive({
     user: null,
@@ -10,17 +10,7 @@ const store = reactive({
         return this.user !== null;
     },
     
-    get isAdmin() {
-        return this.user?.role === 10;
-    },
-    
-    get isCleaner() {
-        return this.user?.role === 1;
-    },
-    
-    get isMedic() {
-        return this.user?.role === 2;
-    },
+    get isGuest() { return this.user?.role === 0; },
     
     get hasRoom() {
         return this.user?.hotel !== null && this.user?.hotel !== undefined;
@@ -30,29 +20,20 @@ const store = reactive({
         this.user = user;
     },
     
-    setLoading(loading) {
-        this.loading = loading;
-    },
-    
     async fetchUser() {
         try {
-            const response = await axios.get('/api/user/info');
-            const data = response.data;
-            if (data.user) {
-                this.setUser(data.user);
-                return true;
-            }
+            const { user } = await api.get('/user/info');
+            this.setUser(user);
+            return true;
         } catch (e) {
-            // 401 未登录，其他错误也视为未登录
+            if (e.status !== 401) throw e;
             this.setUser(null);
+            return false;
         }
-        return false;
     },
-    
+
     async logout() {
-        try {
-            await axios.get('/api/logout');
-        } catch (e) {}
+        await api.post('/logout', {});
         this.setUser(null);
     }
 });

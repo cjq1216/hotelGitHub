@@ -1,234 +1,257 @@
 // app/static/js/app.js
 
-const { createApp, ref, onMounted, watch, nextTick } = Vue;
+const { createApp, ref, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
 const { createRouter, createWebHistory, useRouter, useRoute } = VueRouter;
 
-// ==================== 组件定义 ====================
+const roleNames = { 0: '住客', 1: '清洁人员', 2: '医务人员', 10: '管理员' };
+const phonePattern = '1[3-9][0-9]{9}';
+const idPattern = '[1-9][0-9]{5}(18|19|20)[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx]';
+const passwordPattern = '(?=.*[A-Za-z])(?=.*[0-9]).{8,}';
+const passwordHint = '至少 8 位，包含字母和数字';
+const roomLabel = room => room ? `${room.block} 栋 ${room.room} 号` : '未分配';
+const roleHome = role => ({ 1: '/cleaner', 2: '/manage/medical', 10: '/admin/dashboard' }[role] || '/');
+
+const hotelMark = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 26h20M9 26V12l7-6 7 6v14M13 26v-7h6v7M13 13h.01m6 0h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const Modal = {
+    props: { title: String, busy: Boolean },
+    emits: ['close'],
+    template: `
+        <Teleport to="body">
+            <dialog ref="dialog" class="modal-content" aria-labelledby="dialog-title" @cancel.prevent="close">
+                <div class="dialog-heading"><h2 id="dialog-title">{{ title }}</h2><button type="button" aria-label="关闭弹窗" class="icon-button" :disabled="busy" @click="close">×</button></div>
+                <slot></slot>
+            </dialog>
+        </Teleport>
+    `,
+    setup(props, { emit }) {
+        const dialog = ref(null);
+        let opener;
+        onMounted(() => {
+            opener = document.activeElement;
+            dialog.value.showModal();
+        });
+        onUnmounted(() => { if (opener?.isConnected) opener.focus(); });
+        const close = () => { if (!props.busy) emit('close'); };
+        return { dialog, close };
+    }
+};
+
+const LoadState = {
+    props: { loading: Boolean, error: String, empty: String, retry: Function },
+    template: `
+        <div v-if="loading" class="state-panel" role="status"><span class="spinner" aria-hidden="true"></span>正在加载…</div>
+        <div v-else-if="error" class="state-panel"><p class="form-error" role="alert">{{ error }}</p><button v-if="retry" type="button" class="btn btn-outline" @click="retry()">重试</button></div>
+        <div v-else-if="empty" class="state-panel card">{{ empty }}</div>
+        <slot v-else></slot>
+    `
+};
+
+const Paging = {
+    props: { pagination: Object },
+    emits: ['page'],
+    template: `
+        <nav v-if="pagination.total" class="paging" aria-label="列表分页">
+            <p aria-live="polite">共 {{ pagination.total }} 条 · 第 {{ pagination.page }} / {{ pagination.pages }} 页</p>
+            <div class="toolbar">
+                <button type="button" class="btn btn-outline" :disabled="pagination.page <= 1" @click="$emit('page', pagination.page - 1)">上一页</button>
+                <button type="button" class="btn btn-outline" :disabled="pagination.page >= pagination.pages" @click="$emit('page', pagination.page + 1)">下一页</button>
+            </div>
+        </nav>
+    `
+};
+
+function usePagedList(endpoint, key, filters) {
+    const items = ref([]);
+    const loading = ref(true);
+    const error = ref('');
+    const pagination = ref({ page: 1, pages: 0, total: 0, per_page: 50 });
+    let request = 0;
+    const load = async (page = pagination.value.page) => {
+        const id = ++request;
+        loading.value = true;
+        error.value = '';
+        try {
+            const data = await api.get(endpoint, { params: { ...filters(), page, per_page: pagination.value.per_page } });
+            if (id !== request) return;
+            if (!data[key].length && page > Math.max(data.pagination.pages, 1)) {
+                return await load(Math.max(data.pagination.pages, 1));
+            }
+            items.value = data[key];
+            pagination.value = data.pagination;
+        } catch (e) {
+            if (id === request) error.value = e.msg;
+        } finally {
+            if (id === request) loading.value = false;
+        }
+    };
+    return { items, loading, error, pagination, load };
+}
 
 const Layout = {
     template: `
-        <div class="min-h-screen flex flex-col">
-            <nav class="bg-white shadow-sm border-b border-gray-100 sticky top-0 z-50">
-                <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                    <div class="flex justify-between h-16">
-                        <div class="flex items-center">
-                            <button @click="toggleSidebar" class="md:hidden p-2 rounded-lg hover:bg-gray-100">
-                                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
-                            </button>
-                            <router-link to="/" class="flex items-center space-x-3 ml-2">
-                                <div class="w-10 h-10 bg-gradient-to-br from-primary-500 to-primary-700 rounded-xl flex items-center justify-center shadow-lg">
-                                    <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
-                                </div>
-                                <span class="text-xl font-bold bg-gradient-to-r from-primary-600 to-primary-800 bg-clip-text text-transparent">酒店管理系统</span>
-                            </router-link>
-                        </div>
-                        <div class="flex items-center space-x-4">
-                            <template v-if="store.isLoggedIn">
-                                <div class="flex items-center space-x-3">
-                                    <router-link to="/profile" class="flex items-center space-x-2 hover:bg-gray-50 rounded-lg px-2 py-1 transition-colors">
-                                        <div class="w-9 h-9 bg-gradient-to-br from-primary-400 to-primary-600 rounded-full flex items-center justify-center shadow">
-                                            <span class="text-white font-medium text-sm">{{ store.user?.name?.charAt(0) }}</span>
-                                        </div>
-                                        <span class="text-gray-700 font-medium hidden sm:block">{{ store.user?.name }}</span>
-                                    </router-link>
-                                    <span class="text-xs px-2 py-1 rounded-full" :class="roleBadgeClass">{{ roleName }}</span>
-                                    <button @click="handleLogout" class="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all" title="退出登录">
-                                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-                                    </button>
-                                </div>
-                            </template>
-                            <template v-else>
-                                <router-link to="/login" class="btn btn-primary">登录</router-link>
-                            </template>
-                        </div>
-                    </div>
+        <div class="shell" @keydown.esc="closeNav(true)">
+            <a href="#main-content" class="skip-link" @click.prevent="main.focus()">跳至主要内容</a>
+            <header class="topbar">
+                <div class="topbar-start">
+                    <button ref="navToggle" type="button" class="icon-button nav-toggle" @click="toggleNav" aria-controls="workspace-nav" :aria-expanded="navOpen" :aria-label="navOpen ? '关闭导航' : '打开导航'">
+                        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                    </button>
+                    <router-link class="brand" :to="landing"><span class="brand-mark">${hotelMark}</span><span>酒店管理系统<small>HOTEL WORKSPACE</small></span></router-link>
                 </div>
-            </nav>
-            <div class="flex-1 flex">
-                <aside v-if="store.isLoggedIn" :class="{'translate-x-0': sidebarOpen, '-translate-x-full md:translate-x-0': !sidebarOpen}"
-                    class="sidebar fixed md:sticky top-16 h-[calc(100vh-64px)] z-40 transition-transform duration-300">
-                    <nav class="p-4 space-y-1">
-                        <div v-for="group in menuGroups" :key="group.label" class="mb-4">
-                            <p class="px-4 text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">{{ group.label }}</p>
-                            <router-link v-for="item in group.items" :key="item.path" :to="item.path"
-                                class="sidebar-item" :class="{'active': isActive(item.path)}"
-                                @click="sidebarOpen = false">
-                                <span v-html="item.icon"></span>
-                                <span>{{ item.name }}</span>
+                <div class="topbar-end">
+                    <router-link to="/profile" class="user-link" aria-label="个人资料"><span class="avatar" aria-hidden="true">{{ store.user?.name?.charAt(0) }}</span><span class="user-copy">{{ store.user?.name }}<small>{{ role }}</small></span></router-link>
+                    <button type="button" class="icon-button" @click="logout" :disabled="signingOut" aria-label="退出登录" title="退出登录">
+                        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 4H5v16h5m5-12 4 4-4 4m4-4H9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                </div>
+            </header>
+            <div class="workspace">
+                <button v-if="navOpen" class="nav-scrim" type="button" tabindex="-1" aria-label="关闭导航" @click="closeNav(true)"></button>
+                <aside id="workspace-nav" class="sidebar" :class="{ 'sidebar-open': navOpen }">
+                    <div class="sidebar-caption">工作台 / {{ role }}</div>
+                    <nav ref="nav" aria-label="工作台导航">
+                        <div v-for="[label, items] in menus" :key="label" class="nav-group">
+                            <p>{{ label }}</p>
+                            <router-link v-for="[path, name, mark] in items" :key="path" :to="path" class="sidebar-item" exact-active-class="active" @click="closeNav()">
+                                <span class="nav-symbol" aria-hidden="true">{{ mark }}</span>{{ name }}
                             </router-link>
                         </div>
                     </nav>
                 </aside>
-                <div v-if="sidebarOpen" class="fixed inset-0 bg-black bg-opacity-50 z-30 md:hidden" @click="sidebarOpen = false"></div>
-                <main class="flex-1 p-4 md:p-6 overflow-auto">
-                    <slot></slot>
-                </main>
+                <main ref="main" id="main-content" class="workspace-main" tabindex="-1"><slot></slot></main>
             </div>
         </div>
     `,
     setup() {
         const router = useRouter();
         const route = useRoute();
-        const sidebarOpen = ref(false);
-
-        const allMenuItems = [
-            { path: '/', name: '首页', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>', roles: [0, 1, 2, 10], group: '通用' },
-            { path: '/checkin', name: '入住/退房', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 14v3m4-3v3m4-3v3M3 21h18M3 10h18M3 7l9-4 9 4M4 10h16v11H4V10z"/></svg>', roles: [0], group: '住客' },
-            { path: '/service', name: '服务请求', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>', roles: [0], requireRoom: true, group: '住客' },
-            { path: '/service-history', name: '服务记录', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>', roles: [0, 1, 2], group: '住客' },
-            { path: '/notice', name: '公告', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>', roles: [0, 1, 2, 10], group: '通用' },
-            { path: '/change-password', name: '修改密码', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>', roles: [0, 1, 2, 10], group: '通用' },
-            { path: '/manage/clean', name: '清洁管理', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>', roles: [1, 10], group: '工作' },
-            { path: '/cleaner', name: '清洁工作台', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>', roles: [1], group: '工作' },
-            { path: '/manage/medical', name: '医疗管理', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>', roles: [2, 10], group: '工作' },
-            { path: '/group', name: '团员管理', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>', roles: [0], group: '住客' },
-            { path: '/admin/dashboard', name: '数据总览', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>', roles: [10], group: '管理' },
-            { path: '/admin/users', name: '用户管理', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>', roles: [10], group: '管理' },
-            { path: '/admin/rooms', name: '房间管理', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>', roles: [10], group: '管理' },
-            { path: '/admin/notices', name: '公告管理', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/></svg>', roles: [10], group: '管理' },
-            { path: '/admin/services', name: '服务记录', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>', roles: [10], group: '管理' },
-        ];
-
-        const menuGroups = computed(() => {
-            const role = store.user?.role;
-            const groups = {};
-            allMenuItems.forEach(item => {
-                if (!item.roles.includes(role)) return;
-                if (item.requireRoom && !store.hasRoom) return;
-                if (!groups[item.group]) groups[item.group] = { label: item.group, items: [] };
-                groups[item.group].items.push(item);
-            });
-            return Object.values(groups);
+        const navOpen = ref(false), nav = ref(null), navToggle = ref(null), main = ref(null), signingOut = ref(false);
+        const role = computed(() => roleNames[store.user?.role]);
+        const landing = computed(() => roleHome(store.user?.role));
+        const menus = computed(() => {
+            const guest = [['/', '住宿首页', '首'], ['/checkin', '入住 / 退房', '房'], ['/service', '服务请求', '服'], ['/service-history', '服务记录', '记'], ['/group', '团员管理', '团']];
+            const clean = ['/manage/clean', '清洁管理', '清'];
+            const medical = ['/manage/medical', '医疗管理', '医'];
+            const history = ['/service-history', '服务记录', '记'];
+            const byRole = {
+                0: ['住宿服务', guest],
+                1: ['清洁任务', [['/cleaner', '清洁工作台', '台'], clean, history]],
+                2: ['医疗任务', [medical, history]],
+                10: ['运营管理', [['/admin/dashboard', '数据总览', '总'], ['/admin/users', '用户管理', '人'], ['/admin/rooms', '房间管理', '房'],
+                    ['/admin/notices', '公告管理', '发'], ['/admin/services', '服务记录', '记'], clean, medical]]
+            };
+            return [byRole[store.user?.role], ['信息与账户', [['/notice', '酒店公告', '告'], ['/profile', '个人资料', '我'], ['/change-password', '修改密码', '密']]]].filter(Boolean);
         });
-
-        const isActive = (path) => {
-            if (path === '/') return route.path === '/';
-            return route.path.startsWith(path);
+        const closeNav = (restoreFocus = false) => {
+            if (!navOpen.value) return;
+            navOpen.value = false;
+            if (restoreFocus) navToggle.value?.focus();
         };
-
-        const toggleSidebar = () => { sidebarOpen.value = !sidebarOpen.value; };
-        const handleLogout = async () => { await store.logout(); router.push('/login'); };
-
-        const roleMap = { 0: '住客', 1: '清洁工', 2: '医务人员', 10: '管理员' };
-        const roleName = computed(() => roleMap[store.user?.role] || '未知');
-        const roleBadgeClass = computed(() => {
-            const cls = { 0: 'bg-blue-100 text-blue-700', 1: 'bg-green-100 text-green-700', 2: 'bg-red-100 text-red-700', 10: 'bg-purple-100 text-purple-700' };
-            return cls[store.user?.role] || 'bg-gray-100 text-gray-700';
+        const toggleNav = async () => {
+            if (navOpen.value) return closeNav(true);
+            navOpen.value = true;
+            await nextTick();
+            nav.value?.querySelector('a.active, a')?.focus();
+        };
+        watch(() => route.path, async () => {
+            closeNav();
+            await nextTick();
+            main.value?.focus();
         });
-
-        return { store, menuGroups, sidebarOpen, isActive, toggleSidebar, handleLogout, roleName, roleBadgeClass };
+        const logout = async () => {
+            signingOut.value = true;
+            try { await store.logout(); await router.replace('/login'); }
+            catch (e) { if (e.status !== 401) showToast(e.msg, 'error'); }
+            finally { signingOut.value = false; }
+        };
+        return { store, role, landing, menus, nav, navToggle, main, navOpen, closeNav, toggleNav, logout, signingOut };
     }
 };
 
 // ==================== 登录 ====================
+const AuthShell = {
+    props: { title: String, subtitle: String },
+    template: `
+        <main class="auth-shell">
+            <section class="auth-cover" aria-label="酒店工作台">
+                <div class="brand"><span class="brand-mark">${hotelMark}</span><span>酒店管理系统<small>HOTEL WORKSPACE</small></span></div>
+                <div class="auth-cover-copy"><p class="eyebrow">住宿 · 服务 · 运营</p><p>让每一次入住，<br>井然有序。</p><span>住客服务与酒店运营，一个入口。</span></div>
+                <span class="auth-cover-caption">酒店服务中心</span>
+            </section>
+            <section class="auth-form">
+                <div class="auth-panel"><p class="eyebrow">酒店工作台</p><h1>{{ title }}</h1><p class="auth-subtitle">{{ subtitle }}</p><slot></slot></div>
+            </section>
+        </main>
+    `
+};
+
 const Login = {
     template: `
-        <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 via-white to-blue-50 py-12 px-4">
-            <div class="max-w-md w-full">
-                <div class="text-center mb-8">
-                    <div class="inline-flex w-20 h-20 bg-gradient-to-br from-primary-500 to-primary-700 rounded-2xl items-center justify-center shadow-xl mb-4">
-                        <svg class="w-12 h-12 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
-                    </div>
-                    <h1 class="text-3xl font-bold text-gray-900">欢迎回来</h1>
-                    <p class="text-gray-500 mt-2">请登录您的账户</p>
-                </div>
-                <div class="card p-8">
-                    <div v-if="error" class="mb-4 p-4 bg-red-50 border border-red-200 text-red-600 rounded-lg text-sm">{{ error }}</div>
-                    <form @submit.prevent="handleLogin" class="space-y-5">
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">身份证号</label>
-                            <input v-model="form.id_card" type="text" required class="input" placeholder="请输入身份证号">
-                        </div>
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">密码</label>
-                            <input v-model="form.password" type="password" required class="input" placeholder="请输入密码">
-                        </div>
-                        <button type="submit" :disabled="loading" class="btn btn-primary w-full py-3">
-                            <span v-if="loading" class="spinner w-5 h-5 border-2 mr-2"></span>
-                            {{ loading ? '登录中...' : '登录' }}
-                        </button>
-                    </form>
-                    <div class="mt-6 text-center text-sm">
-                        <span class="text-gray-500">还没有账户？</span>
-                        <router-link to="/register" class="text-primary-600 hover:text-primary-700 font-medium ml-1">立即注册</router-link>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <AuthShell title="登录账户" subtitle="使用身份证号或已有账号进入工作台。">
+            <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+            <form @submit.prevent="submit" class="form-stack">
+                <label>身份证号 / 账号<input v-model.trim="form.id_card" autocomplete="username" required class="input"></label>
+                <label>密码<input v-model="form.password" :type="show ? 'text' : 'password'" autocomplete="current-password" required class="input"></label>
+                <label class="check-label"><input v-model="show" type="checkbox">显示密码</label>
+                <button type="submit" :disabled="busy" class="btn btn-primary">{{ busy ? '登录中…' : '登录' }}</button>
+            </form>
+            <p class="auth-switch">没有住客账户？ <router-link to="/register">注册住客账户</router-link></p>
+        </AuthShell>
     `,
     setup() {
-        const router = useRouter();
+        const router = useRouter(), route = useRoute();
         const form = reactive({ id_card: '', password: '' });
-        const loading = ref(false);
-        const error = ref('');
-        const handleLogin = async () => {
-            loading.value = true; error.value = '';
+        const busy = ref(false), error = ref(''), show = ref(false);
+        const submit = async () => {
+            busy.value = true;
+            error.value = '';
             try {
-                const data = await api.post('/login', JSON.stringify(form), { headers: { 'Content-Type': 'application/json' } });
-                if (data.error) { error.value = data.msg; }
-                else { store.setUser(data.user); showToast('登录成功'); router.push('/'); }
-            } catch (e) { error.value = e.msg || '登录失败'; }
-            finally { loading.value = false; }
+                const { user } = await api.post('/login', form);
+                store.setUser(user);
+                const target = route.query.redirect;
+                await router.replace(typeof target === 'string' && /^\/(?![\/\\])/.test(target) ? target : roleHome(user.role));
+            } catch (e) { error.value = e.msg; }
+            finally { busy.value = false; }
         };
-        return { form, loading, error, handleLogin };
+        return { form, busy, error, show, submit };
     }
 };
 
 // ==================== 注册 ====================
 const Register = {
     template: `
-        <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 via-white to-blue-50 py-12 px-4">
-            <div class="max-w-md w-full">
-                <div class="text-center mb-8">
-                    <div class="inline-flex w-20 h-20 bg-gradient-to-br from-green-500 to-green-700 rounded-2xl items-center justify-center shadow-xl mb-4">
-                        <svg class="w-12 h-12 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"/></svg>
-                    </div>
-                    <h1 class="text-3xl font-bold text-gray-900">用户注册</h1>
-                    <p class="text-gray-500 mt-2">创建您的账户</p>
-                </div>
-                <div class="card p-8">
-                    <div v-if="error" class="mb-4 p-4 bg-red-50 border border-red-200 text-red-600 rounded-lg text-sm">{{ error }}</div>
-                    <form @submit.prevent="handleRegister" class="space-y-4">
-                        <div class="grid grid-cols-2 gap-4">
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">姓名 <span class="text-red-500">*</span></label><input v-model="form.name" type="text" required class="input" placeholder="请输入姓名"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">手机号 <span class="text-red-500">*</span></label><input v-model="form.phone" type="tel" required class="input" placeholder="请输入手机号"></div>
-                        </div>
-                        <div><label class="block text-sm font-medium text-gray-700 mb-1">身份证号 <span class="text-red-500">*</span></label><input v-model="form.id_card" type="text" required class="input" placeholder="请输入18位身份证号"></div>
-                        <div><label class="block text-sm font-medium text-gray-700 mb-1">团号</label><input v-model="form.group_number" type="text" class="input" placeholder="选填"></div>
-                        <div class="grid grid-cols-2 gap-4">
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">密码 <span class="text-red-500">*</span></label><input v-model="form.password" type="password" required class="input" placeholder="至少6位"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">确认密码 <span class="text-red-500">*</span></label><input v-model="form.confirm_password" type="password" required class="input" placeholder="再次输入密码"></div>
-                        </div>
-                        <button type="submit" :disabled="loading" class="btn btn-primary w-full py-3 mt-2">
-                            <span v-if="loading" class="spinner w-5 h-5 border-2 mr-2"></span>
-                            {{ loading ? '注册中...' : '注册' }}
-                        </button>
-                    </form>
-                    <div class="mt-6 text-center text-sm">
-                        <span class="text-gray-500">已有账户？</span>
-                        <router-link to="/login" class="text-primary-600 hover:text-primary-700 font-medium ml-1">立即登录</router-link>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <AuthShell title="注册住客账户" subtitle="请填写入住人信息；团号由酒店管理员分配。">
+            <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+            <form @submit.prevent="submit" class="form-stack">
+                <label>姓名<input v-model.trim="form.name" autocomplete="name" required class="input"></label>
+                <label>身份证号<input v-model.trim="form.id_card" :pattern="idPattern" maxlength="18" title="请输入中国大陆 18 位身份证号" required class="input"></label>
+                <label>手机号<input v-model.trim="form.phone" type="tel" autocomplete="tel-national" :pattern="phonePattern" maxlength="11" title="请输入有效的 11 位手机号" required class="input"></label>
+                <label>密码<input v-model="form.password" type="password" autocomplete="new-password" :pattern="passwordPattern" :title="passwordHint" required class="input"><small>{{ passwordHint }}</small></label>
+                <label>确认密码<input v-model="form.confirm_password" type="password" autocomplete="new-password" required class="input"></label>
+                <button type="submit" :disabled="busy" class="btn btn-primary">{{ busy ? '注册中…' : '注册' }}</button>
+            </form>
+            <p class="auth-switch">已有账户？ <router-link to="/login">返回登录</router-link></p>
+        </AuthShell>
     `,
     setup() {
         const router = useRouter();
-        const form = reactive({ name: '', phone: '', id_card: '', group_number: '', password: '', confirm_password: '' });
-        const loading = ref(false);
-        const error = ref('');
-        const handleRegister = async () => {
+        const form = reactive({ name: '', phone: '', id_card: '', password: '', confirm_password: '' });
+        const busy = ref(false), error = ref('');
+        const submit = async () => {
             error.value = '';
-            if (form.password !== form.confirm_password) { error.value = '两次输入的密码不一致'; return; }
-            loading.value = true;
+            if (form.password !== form.confirm_password) {
+                error.value = '两次输入的密码不一致';
+                return;
+            }
+            busy.value = true;
             try {
-                const data = await api.post('/regist', JSON.stringify(form), { headers: { 'Content-Type': 'application/json' } });
-                if (data.error) { error.value = data.msg; }
-                else { store.setUser(data.user); showToast('注册成功'); router.push('/'); }
-            } catch (e) { error.value = e.msg || '注册失败'; }
-            finally { loading.value = false; }
+                const { user } = await api.post('/regist', form);
+                store.setUser(user);
+                await router.replace('/');
+            } catch (e) { error.value = e.msg; }
+            finally { busy.value = false; }
         };
-        return { form, loading, error, handleRegister };
+        return { form, busy, error, submit, idPattern, phonePattern, passwordPattern, passwordHint };
     }
 };
 
@@ -236,95 +259,38 @@ const Register = {
 const Home = {
     template: `
         <Layout>
-            <div class="fade-in">
-                <h1 class="text-2xl font-bold text-gray-900 mb-6">欢迎回来，{{ store.user?.name }}</h1>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-                    <div class="card bg-gradient-to-br from-primary-500 to-primary-600 text-white p-6">
-                        <div class="flex items-center justify-between">
-                            <div>
-                                <p class="text-primary-100 text-sm">我的房间</p>
-                                <p class="text-2xl font-bold mt-1">{{ store.hasRoom ? store.user.hotel.block + '栋 ' + store.user.hotel.room + '号' : '未入住' }}</p>
-                            </div>
-                            <div class="w-14 h-14 bg-white bg-opacity-20 rounded-xl flex items-center justify-center">
-                                <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="card bg-gradient-to-br from-green-500 to-green-600 text-white p-6">
-                        <div class="flex items-center justify-between">
-                            <div>
-                                <p class="text-green-100 text-sm">团号</p>
-                                <p class="text-2xl font-bold mt-1">{{ store.user?.group_number || '无' }}</p>
-                            </div>
-                            <div class="w-14 h-14 bg-white bg-opacity-20 rounded-xl flex items-center justify-center">
-                                <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="card bg-gradient-to-br from-amber-500 to-amber-600 text-white p-6">
-                        <div class="flex items-center justify-between">
-                            <div>
-                                <p class="text-amber-100 text-sm">账户状态</p>
-                                <p class="text-2xl font-bold mt-1">{{ store.hasRoom ? '已入住' : '未入住' }}</p>
-                            </div>
-                            <div class="w-14 h-14 bg-white bg-opacity-20 rounded-xl flex items-center justify-center">
-                                <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                            </div>
-                        </div>
-                    </div>
+            <section class="guest-hero">
+                <div>
+                    <p class="eyebrow">住客服务 · 住宿首页</p>
+                    <h1>欢迎回来，{{ store.user?.name }}</h1>
+                    <p>{{ store.hasRoom ? '查看房间信息，或随时提交清洁和医疗服务请求。' : '办理入住后，即可在这里查看房间并申请服务。' }}</p>
+                    <router-link :to="store.hasRoom ? '/service' : '/checkin'" class="btn hero-action">{{ store.hasRoom ? '请求服务' : '申请入住' }} <span aria-hidden="true">↗</span></router-link>
                 </div>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div class="card p-6">
-                        <h3 class="text-lg font-semibold text-gray-900 mb-4">快捷操作</h3>
-                        <div class="space-y-3">
-                            <router-link v-if="!store.hasRoom" to="/checkin" class="block p-4 bg-primary-50 hover:bg-primary-100 rounded-xl transition-colors">
-                                <div class="flex items-center space-x-3">
-                                    <div class="w-10 h-10 bg-primary-500 rounded-lg flex items-center justify-center"><svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1"/></svg></div>
-                                    <div><p class="font-medium text-gray-900">申请入住</p><p class="text-sm text-gray-500">点击申请房间入住</p></div>
-                                </div>
-                            </router-link>
-                            <router-link v-if="store.hasRoom" to="/service" class="block p-4 bg-green-50 hover:bg-green-100 rounded-xl transition-colors">
-                                <div class="flex items-center space-x-3">
-                                    <div class="w-10 h-10 bg-green-500 rounded-lg flex items-center justify-center"><svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg></div>
-                                    <div><p class="font-medium text-gray-900">请求服务</p><p class="text-sm text-gray-500">提交清洁或医疗请求</p></div>
-                                </div>
-                            </router-link>
-                            <router-link v-if="store.hasRoom" to="/service-history" class="block p-4 bg-amber-50 hover:bg-amber-100 rounded-xl transition-colors">
-                                <div class="flex items-center space-x-3">
-                                    <div class="w-10 h-10 bg-amber-500 rounded-lg flex items-center justify-center"><svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg></div>
-                                    <div><p class="font-medium text-gray-900">服务记录</p><p class="text-sm text-gray-500">查看历史服务请求</p></div>
-                                </div>
-                            </router-link>
-                            <router-link to="/notice" class="block p-4 bg-amber-50 hover:bg-amber-100 rounded-xl transition-colors">
-                                <div class="flex items-center space-x-3">
-                                    <div class="w-10 h-10 bg-amber-500 rounded-lg flex items-center justify-center"><svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg></div>
-                                    <div><p class="font-medium text-gray-900">查看公告</p><p class="text-sm text-gray-500">查看最新通知</p></div>
-                                </div>
-                            </router-link>
-                        </div>
-                    </div>
-                    <div class="card p-6">
-                        <h3 class="text-lg font-semibold text-gray-900 mb-4">房间信息</h3>
-                        <template v-if="store.hasRoom">
-                            <div class="space-y-4">
-                                <div class="flex justify-between items-center p-4 bg-gray-50 rounded-xl"><span class="text-gray-600">楼栋</span><span class="font-semibold text-gray-900">{{ store.user.hotel.block }}栋</span></div>
-                                <div class="flex justify-between items-center p-4 bg-gray-50 rounded-xl"><span class="text-gray-600">房间号</span><span class="font-semibold text-gray-900">{{ store.user.hotel.room }}号</span></div>
-                                <div class="flex justify-between items-center p-4 bg-gray-50 rounded-xl"><span class="text-gray-600">入住时间</span><span class="font-semibold text-gray-900">{{ store.user.checkin_time || '未知' }}</span></div>
-                            </div>
-                        </template>
-                        <template v-else>
-                            <div class="text-center py-8">
-                                <svg class="w-16 h-16 text-gray-300 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
-                                <p class="text-gray-500">尚未入住</p>
-                                <router-link to="/checkin" class="btn btn-primary mt-4">立即入住</router-link>
-                            </div>
-                        </template>
-                    </div>
+                <div class="stay-card">
+                    <div class="stay-heading"><span>我的住宿</span><span class="badge" :class="store.hasRoom ? 'badge-success' : 'badge-warning'">{{ store.hasRoom ? '已入住' : '未入住' }}</span></div>
+                    <p>{{ store.hasRoom ? roomLabel(store.user.hotel) : '暂无房间' }}</p>
+                    <dl class="stay-details"><div><dt>团号</dt><dd>{{ store.user?.group_number ?? '未分配' }}</dd></div><div><dt>入住时间</dt><dd>{{ store.user?.checkin_time || (store.hasRoom ? '未记录' : '—') }}</dd></div></dl>
                 </div>
-            </div>
+            </section>
+            <section class="guest-shortcuts">
+                <div class="page-heading"><p class="eyebrow">快捷入口</p><h2>住宿服务</h2></div>
+                <div class="shortcut-grid">
+                    <router-link v-for="[path, mark, title, description] in links" :key="path" :to="path" class="card shortcut">
+                        <span class="shortcut-mark" aria-hidden="true">{{ mark }}</span><div><h3>{{ title }}</h3><p>{{ description }}</p></div><span class="shortcut-arrow" aria-hidden="true">›</span>
+                    </router-link>
+                </div>
+            </section>
         </Layout>
     `,
-    setup() { return { store }; }
+    setup() {
+        const links = [
+            ['/checkin', '房', '入住 / 退房', '管理当前住宿'],
+            ['/service-history', '记', '服务记录', '查看申请进度和处理结果'],
+            ['/notice', '告', '酒店公告', '查看最新通知与安排'],
+            ['/group', '团', '团员管理', '查看同团住客和房间']
+        ];
+        return { store, links, roomLabel };
+    }
 };
 
 // ==================== 入住/退房 ====================
@@ -343,7 +309,7 @@ const Checkin = {
                     <div class="p-6 text-center">
                         <div class="inline-flex items-center justify-center w-24 h-24 bg-green-100 rounded-full mb-4"><svg class="w-12 h-12 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg></div>
                         <h3 class="text-3xl font-bold text-gray-900 mb-2">{{ store.user.hotel.block }}栋 {{ store.user.hotel.room }}号房</h3>
-                        <p class="text-gray-500 mb-6">入住时间：{{ store.user.checkin_time }}</p>
+                        <p class="text-gray-500 mb-6">入住时间：{{ store.user.checkin_time || '未记录' }}</p>
                         <button @click="handleCheckout" :disabled="loading" class="btn btn-danger px-8 py-3">{{ loading ? '处理中...' : '立即退房' }}</button>
                     </div>
                 </div>
@@ -650,70 +616,60 @@ const ServiceHistory = {
 const Group = {
     template: `
         <Layout>
-            <div class="max-w-6xl mx-auto">
-                <div class="flex items-center justify-between mb-6">
-                    <h1 class="text-2xl font-bold text-gray-900">团员管理</h1>
-                    <div class="flex space-x-3">
-                        <button @click="showAddModal = true" class="btn btn-primary"><svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>添加团员</button>
-                        <label class="btn btn-outline cursor-pointer"><svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>导入CSV<input type="file" accept=".csv" @change="handleImport" class="hidden"></label>
-                    </div>
-                </div>
-                <div v-if="loading" class="text-center py-12"><div class="spinner mx-auto"></div></div>
-                <div v-else class="card overflow-hidden">
-                    <div class="overflow-x-auto">
-                        <table class="table">
-                            <thead><tr><th>姓名</th><th>身份证号</th><th>手机号</th><th>房间号</th></tr></thead>
-                            <tbody>
-                                <tr v-for="member in members" :key="member.id">
-                                    <td class="font-medium">{{ member.name }}</td>
-                                    <td>{{ member.id_card }}</td>
-                                    <td>{{ member.phone }}</td>
-                                    <td>{{ member.hotel ? member.hotel.block + '栋 ' + member.hotel.room + '号' : '未分配' }}</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-                <div v-if="showAddModal" class="modal-overlay" @click.self="showAddModal = false">
-                    <div class="modal-content">
-                        <h3 class="text-lg font-semibold text-gray-900 mb-4">添加团员</h3>
-                        <form @submit.prevent="handleAdd" class="space-y-4">
-                            <input v-model="addForm.name" type="text" required class="input" placeholder="姓名">
-                            <input v-model="addForm.id_card" type="text" required class="input" placeholder="身份证号">
-                            <input v-model="addForm.phone" type="tel" required class="input" placeholder="手机号">
-                            <input v-model="addForm.password" type="password" required class="input" placeholder="密码（至少6位）">
-                            <div class="flex space-x-3">
-                                <button type="button" @click="showAddModal = false" class="btn btn-outline flex-1">取消</button>
-                                <button type="submit" :disabled="adding" class="btn btn-primary flex-1">{{ adding ? '添加中...' : '添加' }}</button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
+            <div class="page-heading split-heading">
+                <div><p class="eyebrow">住宿服务</p><h1>团员管理</h1><p>{{ inGroup ? '当前团号：' + store.user.group_number : '您的账户尚未分团。' }}</p></div>
+                <button v-if="inGroup" class="btn btn-primary" @click="openAdd">添加团员</button>
             </div>
+            <LoadState :loading="loading" :error="error" :retry="load" :empty="!inGroup ? '请联系酒店管理员分配团号。' : !members.length ? '暂无团员。' : ''">
+                <div class="card table-scroll" tabindex="0" role="region" aria-label="同团住客列表">
+                    <table class="table"><thead><tr><th scope="col">姓名</th><th scope="col">房间</th></tr></thead>
+                        <tbody><tr v-for="(member, index) in members" :key="member.id ?? index"><td>{{ member.name }}</td><td>{{ roomLabel(member.hotel) }}</td></tr></tbody>
+                    </table>
+                </div>
+            </LoadState>
+            <Modal v-if="adding" title="添加团员" :busy="busy" @close="adding = false">
+                <p class="muted mb-4">新住客将加入团 {{ store.user.group_number }}，您将保持当前登录账户。</p>
+                <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+                <form class="form-stack" @submit.prevent="submit">
+                    <label>姓名<input v-model.trim="form.name" required class="input" autofocus></label>
+                    <label>身份证号<input v-model.trim="form.id_card" :pattern="idPattern" maxlength="18" title="请输入中国大陆 18 位身份证号" required class="input"></label>
+                    <label>手机号<input v-model.trim="form.phone" type="tel" :pattern="phonePattern" maxlength="11" title="请输入有效的 11 位手机号" required class="input"></label>
+                    <label>初始密码<input v-model="form.password" type="password" autocomplete="new-password" :pattern="passwordPattern" :title="passwordHint" required class="input"><small>{{ passwordHint }}</small></label>
+                    <div class="toolbar dialog-actions"><button type="button" :disabled="busy" class="btn btn-outline" @click="adding = false">取消</button><button type="submit" :disabled="busy" class="btn btn-primary">{{ busy ? '添加中…' : '添加' }}</button></div>
+                </form>
+            </Modal>
         </Layout>
     `,
     setup() {
-        const members = ref([]); const loading = ref(true); const showAddModal = ref(false); const adding = ref(false);
-        const addForm = reactive({ name: '', id_card: '', phone: '', password: '' });
-        const loadMembers = async () => { loading.value = true; try { const data = await api.get('/group/members'); members.value = data.members || []; } catch (e) {} finally { loading.value = false; } };
-        const handleAdd = async () => {
+        const members = ref([]), loading = ref(true), error = ref('');
+        const inGroup = computed(() => store.user?.group_number != null);
+        const adding = ref(false), busy = ref(false), formError = ref('');
+        const form = reactive({ name: '', id_card: '', phone: '', password: '' });
+        const load = async () => {
+            loading.value = true;
+            error.value = '';
+            try { members.value = (await api.get('/group/members')).members; }
+            catch (e) { error.value = e.msg; }
+            finally { loading.value = false; }
+        };
+        const openAdd = () => {
+            Object.assign(form, { name: '', id_card: '', phone: '', password: '' });
+            formError.value = '';
             adding.value = true;
+        };
+        const submit = async () => {
+            busy.value = true;
+            formError.value = '';
             try {
-                const data = await api.post('/regist', JSON.stringify({ ...addForm, group_number: store.user?.group_number }), { headers: { 'Content-Type': 'application/json' } });
-                if (data.error) showToast(data.msg, 'error');
-                else { showToast('团员添加成功'); showAddModal.value = false; Object.assign(addForm, { name: '', id_card: '', phone: '', password: '' }); await loadMembers(); }
-            } catch (e) { showToast(e.msg || '添加失败', 'error'); }
-            finally { adding.value = false; }
+                const { msg } = await api.post('/group/members', form);
+                adding.value = false;
+                showToast(msg || '团员已添加');
+                await load();
+            } catch (e) { formError.value = e.msg; }
+            finally { busy.value = false; }
         };
-        const handleImport = async (event) => {
-            const file = event.target.files[0]; if (!file) return;
-            const formData = new FormData(); formData.append('fileName', file);
-            try { const data = await api.post('/enter', formData, { headers: { 'Content-Type': 'multipart/form-data' } }); if (data.error) showToast(data.msg, 'error'); else { showToast(data.msg); await loadMembers(); } }
-            catch (e) { showToast(e.msg || '导入失败', 'error'); }
-            event.target.value = '';
-        };
-        onMounted(loadMembers);
-        return { members, loading, showAddModal, adding, addForm, handleAdd, handleImport };
+        onMounted(load);
+        return { store, members, loading, error, load, inGroup, adding, busy, formError, form, openAdd, submit, roomLabel, idPattern, phonePattern, passwordPattern, passwordHint };
     }
 };
 
@@ -887,8 +843,11 @@ const AdminDashboard = {
 
         onMounted(async () => {
             loading.value = true;
-            await refreshAll();
+            await loadStats();
             loading.value = false;
+            // canvas 在 loading 结束才挂载，必须等 DOM 更新后再建图
+            await nextTick();
+            await loadTrend();
             refreshTimer = setInterval(refreshAll, 30000);
             countdownTimer = setInterval(() => { if (refreshCountdown.value > 0) refreshCountdown.value--; }, 1000);
         });
@@ -901,126 +860,124 @@ const AdminDashboard = {
 const AdminUsers = {
     template: `
         <Layout>
-            <div class="max-w-6xl mx-auto">
-                <div class="flex items-center justify-between mb-6">
-                    <h1 class="text-2xl font-bold text-gray-900">用户管理</h1>
-                    <div class="flex items-center space-x-3">
-                        <input v-model="search" @input="debounceSearch" type="text" class="input w-48" placeholder="搜索姓名/身份证/手机">
-                        <select v-model="roleFilter" @change="loadUsers" class="input w-36">
-                            <option value="">全部角色</option>
-                            <option value="0">住客</option>
-                            <option value="1">清洁工</option>
-                            <option value="2">医务人员</option>
-                            <option value="10">管理员</option>
-                        </select>
-                        <button @click="openCreate" class="btn btn-primary"><svg class="w-5 h-5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>添加用户</button>
-                    </div>
-                </div>
-                <div v-if="loading" class="text-center py-12"><div class="spinner mx-auto"></div></div>
-                <div v-else class="card overflow-hidden">
-                    <div class="overflow-x-auto">
-                        <table class="table">
-                            <thead><tr><th>ID</th><th>姓名</th><th>身份证号</th><th>手机号</th><th>角色</th><th>团号</th><th>房间</th><th>操作</th></tr></thead>
-                            <tbody>
-                                <tr v-for="u in users" :key="u.id">
-                                    <td>{{ u.id }}</td>
-                                    <td class="font-medium">{{ u.name }}</td>
-                                    <td>{{ u.id_card }}</td>
-                                    <td>{{ u.phone }}</td>
-                                    <td><span class="badge" :class="roleBadge(u.role)">{{ roleName(u.role) }}</span></td>
-                                    <td>{{ u.group_number || '-' }}</td>
-                                    <td>{{ u.hotel ? u.hotel.block + '-' + u.hotel.room : '-' }}</td>
-                                    <td>
-                                        <button @click="editUser(u)" class="text-blue-600 hover:text-blue-800 text-sm mr-2">编辑</button>
-                                        <button v-if="u.id !== currentUserId" @click="deleteUser(u)" class="text-red-600 hover:text-red-800 text-sm">删除</button>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-                <div v-if="showCreateModal" class="modal-overlay" @click.self="showCreateModal = false">
-                    <div class="modal-content">
-                        <h3 class="text-lg font-semibold text-gray-900 mb-4">添加用户</h3>
-                        <div class="space-y-4">
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">姓名 <span class="text-red-500">*</span></label><input v-model="createForm.name" type="text" class="input" placeholder="请输入姓名"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">身份证号 <span class="text-red-500">*</span></label><input v-model="createForm.id_card" type="text" class="input" placeholder="请输入身份证号"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">手机号</label><input v-model="createForm.phone" type="text" class="input" placeholder="请输入手机号"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">密码 <span class="text-red-500">*</span></label><input v-model="createForm.password" type="password" class="input" placeholder="请输入密码"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">角色 <span class="text-red-500">*</span></label>
-                                <select v-model="createForm.role" class="input">
-                                    <option value="0">住客</option><option value="1">清洁工</option><option value="2">医务人员</option><option value="10">管理员</option>
-                                </select>
-                            </div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">团号</label><input v-model="createForm.group_number" type="number" class="input" placeholder="选填"></div>
-                            <div class="flex space-x-3">
-                                <button @click="showCreateModal = false" class="btn btn-outline flex-1">取消</button>
-                                <button @click="createUser" :disabled="creating" class="btn btn-primary flex-1">{{ creating ? '添加中...' : '添加' }}</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div v-if="showEditModal" class="modal-overlay" @click.self="showEditModal = false">
-                    <div class="modal-content">
-                        <h3 class="text-lg font-semibold text-gray-900 mb-4">编辑用户</h3>
-                        <div class="space-y-4">
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">姓名</label><input v-model="editForm.name" type="text" class="input"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">手机号</label><input v-model="editForm.phone" type="text" class="input"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">角色</label>
-                                <select v-model="editForm.role" class="input">
-                                    <option value="0">住客</option><option value="1">清洁工</option><option value="2">医务人员</option><option value="10">管理员</option>
-                                </select>
-                            </div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">团号</label><input v-model="editForm.group_number" type="number" class="input"></div>
-                            <div class="flex space-x-3">
-                                <button @click="showEditModal = false" class="btn btn-outline flex-1">取消</button>
-                                <button @click="saveUser" :disabled="saving" class="btn btn-primary flex-1">{{ saving ? '保存中...' : '保存' }}</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+            <div class="page-heading split-heading">
+                <div><p class="eyebrow">运营管理</p><h1>用户管理</h1><p>管理住客、工作人员和团号分配。</p></div>
+                <div class="toolbar"><button class="btn btn-outline" @click="openImport">导入 CSV</button><button class="btn btn-primary" @click="openUser()">添加用户</button></div>
             </div>
+            <section class="card settings-strip" aria-label="公共注册设置">
+                <div><strong>开放住客自助注册</strong><p class="muted">关闭后，住客仍可由管理员添加或导入。</p></div>
+                <label v-if="registration !== null" class="check-label"><input type="checkbox" aria-label="开放住客自助注册" :checked="registration" :disabled="settingsBusy" @change="toggleRegistration">{{ registration ? '已开放' : '已关闭' }}</label>
+                <span v-else-if="settingsBusy" role="status">正在读取…</span>
+                <button v-else class="btn btn-outline" @click="loadSettings">重试</button>
+                <p v-if="settingsError" class="form-error" role="alert">{{ settingsError }}</p>
+            </section>
+            <form class="list-filters" @submit.prevent="load(1)">
+                <label>搜索用户<input v-model.trim="search" type="search" class="input" placeholder="姓名、身份证号或手机号"></label>
+                <label>角色<select v-model="roleFilter" class="input" @change="load(1)"><option value="">全部角色</option><option v-for="role in roleOptions" :key="role" :value="role">{{ roleNames[role] }}</option></select></label>
+                <button type="submit" class="btn btn-outline">搜索</button>
+            </form>
+            <LoadState :loading="loading" :error="error" :retry="load" :empty="!items.length ? '未找到符合条件的用户。' : ''">
+                <div class="card table-scroll" tabindex="0" role="region" aria-label="用户列表">
+                    <table class="table admin-table">
+                        <thead><tr><th scope="col">姓名</th><th scope="col">身份证号 / 账号</th><th scope="col">手机号</th><th scope="col">角色</th><th scope="col">团号</th><th scope="col">房间</th><th scope="col">操作</th></tr></thead>
+                        <tbody><tr v-for="user in items" :key="user.id">
+                            <th scope="row">{{ user.name }}</th><td>{{ user.id_card }}</td><td>{{ user.phone || '—' }}</td><td><span class="badge badge-info">{{ roleNames[user.role] }}</span></td>
+                            <td>{{ user.group_number ?? '—' }}</td><td>{{ roomLabel(user.hotel) }}</td>
+                            <td><div class="row-actions"><button class="action-link" :aria-label="'编辑 ' + user.name" @click="openUser(user)">编辑</button><button v-if="user.id !== store.user?.id" class="action-link danger-text" :aria-label="'删除 ' + user.name" @click="openDelete(user)">删除</button></div></td>
+                        </tr></tbody>
+                    </table>
+                </div>
+                <Paging :pagination="pagination" @page="load"></Paging>
+            </LoadState>
+            <Modal v-if="modal === 'user'" :title="recordId ? '编辑用户' : '添加用户'" :busy="busy" @close="modal = ''">
+                <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+                <form class="form-stack" @submit.prevent="saveUser">
+                    <label>姓名<input v-model.trim="form.name" required class="input" autofocus></label>
+                    <label v-if="!recordId">身份证号 / 账号<input v-model.trim="form.id_card" required class="input"></label>
+                    <label>手机号（选填）<input v-model.trim="form.phone" type="tel" :pattern="phonePattern" maxlength="11" title="请输入有效的 11 位手机号" class="input"></label>
+                    <label v-if="!recordId">初始密码<input v-model="form.password" type="password" autocomplete="new-password" :pattern="passwordPattern" :title="passwordHint" required class="input"><small>{{ passwordHint }}</small></label>
+                    <label>角色<select v-model.number="form.role" class="input" :disabled="recordId === store.user?.id"><option v-for="role in roleOptions" :key="role" :value="role">{{ roleNames[role] }}</option></select></label>
+                    <label>团号（选填）<input v-model.number="form.group_number" type="number" class="input"></label>
+                    <div class="toolbar dialog-actions"><button type="button" :disabled="busy" class="btn btn-outline" @click="modal = ''">取消</button><button type="submit" :disabled="busy" class="btn btn-primary">{{ busy ? '保存中…' : '保存' }}</button></div>
+                </form>
+            </Modal>
+            <Modal v-if="modal === 'import'" title="批量导入住客" :busy="busy" @close="modal = ''">
+                <p class="muted mb-4">请上传 UTF-8 编码的 CSV，保留表头及其顺序。初始密码须至少 8 位并包含字母和数字。</p>
+                <a href="/static/template.csv" download class="action-link">下载 CSV 模板</a>
+                <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+                <form class="form-stack mt-4" @submit.prevent="importUsers">
+                    <label>CSV 文件<input type="file" name="fileName" accept=".csv,text/csv" required class="input" @change="file = $event.target.files[0]"></label>
+                    <div class="toolbar dialog-actions"><button type="button" :disabled="busy" class="btn btn-outline" @click="modal = ''">取消</button><button type="submit" :disabled="busy" class="btn btn-primary">{{ busy ? '导入中…' : '开始导入' }}</button></div>
+                </form>
+            </Modal>
+            <Modal v-if="modal === 'delete'" title="删除用户" :busy="busy" @close="modal = ''">
+                <p>确定删除「{{ form.name }}」？此操作不可恢复。</p>
+                <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+                <div class="toolbar dialog-actions"><button :disabled="busy" class="btn btn-outline" autofocus @click="modal = ''">取消</button><button :disabled="busy" class="btn btn-danger" @click="deleteUser">{{ busy ? '删除中…' : '删除用户' }}</button></div>
+            </Modal>
         </Layout>
     `,
     setup() {
-        const users = ref([]); const loading = ref(true); const search = ref(''); const roleFilter = ref('');
-        const showCreateModal = ref(false); const creating = ref(false);
-        const createForm = reactive({ name: '', id_card: '', phone: '', password: '', role: '0', group_number: '' });
-        const showEditModal = ref(false); const editForm = reactive({ id: 0, name: '', phone: '', role: '0', group_number: '' });
-        const saving = ref(false); const currentUserId = ref(0);
-        let searchTimer = null;
-        const loadUsers = async () => {
-            loading.value = true;
-            try { const params = new URLSearchParams(); if (search.value) params.set('search', search.value); if (roleFilter.value !== '') params.set('role', roleFilter.value); const data = await api.get('/admin/users?' + params.toString()); users.value = data.users || []; }
-            catch (e) { console.error(e); }
-            finally { loading.value = false; }
+        const search = ref(''), roleFilter = ref('');
+        const list = usePagedList('/admin/users', 'users', () => ({ search: search.value, role: roleFilter.value }));
+        const roleOptions = [0, 1, 2, 10];
+        const modal = ref(''), recordId = ref(null), busy = ref(false), formError = ref(''), file = ref(null);
+        const form = reactive({ name: '', id_card: '', phone: '', password: '', role: 0, group_number: '' });
+        const registration = ref(null), settingsBusy = ref(true), settingsError = ref('');
+        const updateSettings = async request => {
+            settingsBusy.value = true;
+            settingsError.value = '';
+            try {
+                const data = await request();
+                registration.value = data.registration_enabled;
+                if (data.msg) showToast(data.msg);
+            } catch (e) { settingsError.value = e.msg; }
+            finally { settingsBusy.value = false; }
         };
-        const debounceSearch = () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadUsers, 300); };
-        const roleName = (r) => ({ 0: '住客', 1: '清洁工', 2: '医务人员', 10: '管理员' }[r] || '未知');
-        const roleBadge = (r) => ({ 0: 'badge-info', 1: 'badge-success', 2: 'badge-danger', 10: 'bg-purple-100 text-purple-700' }[r] || 'badge-info');
-        const openCreate = () => { Object.assign(createForm, { name: '', id_card: '', phone: '', password: '', role: '0', group_number: '' }); showCreateModal.value = true; };
-        const createUser = async () => {
-            creating.value = true;
-            try { const data = await api.post('/admin/users', JSON.stringify(createForm), { headers: { 'Content-Type': 'application/json' } }); if (data.error) showToast(data.msg, 'error'); else { showToast('用户添加成功'); showCreateModal.value = false; await loadUsers(); } }
-            catch (e) { showToast(e.msg || '添加失败', 'error'); }
-            finally { creating.value = false; }
+        const loadSettings = () => updateSettings(() => api.get('/admin/settings'));
+        const toggleRegistration = event => {
+            const enabled = event.target.checked;
+            event.target.checked = registration.value;
+            return updateSettings(() => api.put('/admin/settings', { registration_enabled: enabled }));
         };
-        const editUser = (u) => { Object.assign(editForm, { id: u.id, name: u.name, phone: u.phone, role: String(u.role), group_number: u.group_number || '' }); showEditModal.value = true; };
-        const saveUser = async () => {
-            saving.value = true;
-            try { const data = await api.put('/admin/users/' + editForm.id, JSON.stringify(editForm), { headers: { 'Content-Type': 'application/json' } }); if (data.error) showToast(data.msg, 'error'); else { showToast('用户已更新'); showEditModal.value = false; await loadUsers(); } }
-            catch (e) { showToast(e.msg || '保存失败', 'error'); }
-            finally { saving.value = false; }
+        const openUser = user => {
+            recordId.value = user?.id ?? null;
+            Object.assign(form, { name: user?.name ?? '', id_card: '', phone: user?.phone ?? '', password: '', role: user?.role ?? 0, group_number: user?.group_number ?? '' });
+            formError.value = '';
+            modal.value = 'user';
         };
-        const deleteUser = async (u) => {
-            if (!confirm('确定删除用户 ' + u.name + '？此操作不可恢复！')) return;
-            try { const data = await api.delete('/admin/users/' + u.id); if (data.error) showToast(data.msg, 'error'); else { showToast('用户已删除'); await loadUsers(); } }
-            catch (e) { showToast(e.msg || '删除失败', 'error'); }
+        const openImport = () => { file.value = null; formError.value = ''; modal.value = 'import'; };
+        const openDelete = user => { recordId.value = user.id; form.name = user.name; formError.value = ''; modal.value = 'delete'; };
+        const mutate = async (request, page) => {
+            busy.value = true;
+            formError.value = '';
+            try {
+                const { msg } = await request();
+                modal.value = '';
+                showToast(msg);
+                await list.load(page);
+            } catch (e) { formError.value = e.msg; }
+            finally { busy.value = false; }
         };
-        onMounted(async () => { try { const d = await api.get('/user/info'); currentUserId.value = d.user?.id; } catch (e) {} await loadUsers(); });
-        return { users, loading, search, roleFilter, showCreateModal, creating, createForm, openCreate, createUser, showEditModal, editForm, saving, currentUserId, loadUsers, debounceSearch, roleName, roleBadge, editUser, saveUser, deleteUser };
+        const saveUser = () => {
+            const { name, phone, role, group_number } = form;
+            const payload = { name, phone, role, group_number: group_number === '' ? null : group_number };
+            if (recordId.value) return mutate(async () => {
+                const data = await api.put('/admin/users/' + recordId.value, payload);
+                if (recordId.value === store.user?.id) store.setUser({ ...store.user, ...payload });
+                return data;
+            });
+            return mutate(() => api.post('/admin/users', { ...payload, id_card: form.id_card, password: form.password }), 1);
+        };
+        const deleteUser = () => mutate(() => api.delete('/admin/users/' + recordId.value));
+        const importUsers = () => {
+            const payload = new FormData();
+            payload.append('fileName', file.value);
+            return mutate(() => api.post('/enter', payload, { timeout: 120000 }), 1);
+        };
+        onMounted(() => { list.load(1); loadSettings(); });
+        return { ...list, store, search, roleFilter, roleNames, roleOptions, roomLabel, modal, busy, recordId, formError, form, file, registration,
+            settingsBusy, settingsError, loadSettings, toggleRegistration, openUser, saveUser, openImport, importUsers, openDelete, deleteUser, phonePattern, passwordPattern, passwordHint };
     }
 };
 
@@ -1028,99 +985,96 @@ const AdminUsers = {
 const AdminRooms = {
     template: `
         <Layout>
-            <div class="max-w-6xl mx-auto">
-                <div class="flex items-center justify-between mb-6">
-                    <h1 class="text-2xl font-bold text-gray-900">房间管理</h1>
-                    <div class="flex items-center space-x-3">
-                        <button @click="showCheckinModal = true" class="btn btn-primary"><svg class="w-5 h-5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1"/></svg>办理入住</button>
-                        <select v-model="blockFilter" @change="loadRooms" class="input w-32"><option value="">全部楼栋</option><option value="A">A栋</option><option value="B">B栋</option><option value="C">C栋</option></select>
-                        <select v-model="statusFilter" @change="loadRooms" class="input w-36"><option value="">全部状态</option><option value="occupied">已入住</option><option value="available">空闲</option><option value="dirty">待清洁</option></select>
-                    </div>
-                </div>
-                <div v-if="loading" class="text-center py-12"><div class="spinner mx-auto"></div></div>
-                <div v-else>
-                    <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                        <div v-for="room in rooms" :key="room.id" class="card p-4 cursor-pointer hover:shadow-lg transition-all"
-                            :class="{'ring-2 ring-red-400': room.check, 'ring-2 ring-amber-400': !room.check && !room.clean, 'ring-2 ring-green-400': !room.check && room.clean}"
-                            @click="selectRoom(room)">
-                            <div class="text-center">
-                                <p class="font-bold text-lg">{{ room.block }}{{ room.room }}</p>
-                                <span class="badge mt-2" :class="room.check ? 'badge-danger' : (!room.clean ? 'badge-warning' : 'badge-success')">{{ room.status }}</span>
-                                <p v-if="room.occupant" class="text-xs text-gray-500 mt-1">{{ room.occupant.name }}</p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div v-if="showCheckinModal" class="modal-overlay" @click.self="showCheckinModal = false">
-                    <div class="modal-content">
-                        <h3 class="text-lg font-semibold text-gray-900 mb-4">为游客办理入住</h3>
-                        <div class="space-y-4">
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">身份证号 <span class="text-red-500">*</span></label><input v-model="checkinForm.id_card" type="text" class="input" placeholder="输入身份证号，已有用户自动关联，无则新增"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">姓名（新增时）</label><input v-model="checkinForm.name" type="text" class="input" placeholder="选填，默认用身份证号"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">手机号（新增时）</label><input v-model="checkinForm.phone" type="text" class="input" placeholder="选填"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">团号（新增时）</label><input v-model="checkinForm.group_number" type="number" class="input" placeholder="选填"></div>
-                            <div class="flex space-x-3">
-                                <button @click="showCheckinModal = false" class="btn btn-outline flex-1">取消</button>
-                                <button @click="doCheckin" :disabled="checking" class="btn btn-primary flex-1">{{ checking ? '办理中...' : '确认入住' }}</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div v-if="showModal" class="modal-overlay" @click.self="showModal = false">
-                    <div class="modal-content">
-                        <h3 class="text-lg font-semibold text-gray-900 mb-4">房间 {{ selectedRoom.block }}{{ selectedRoom.room }}</h3>
-                        <div class="space-y-3 mb-6">
-                            <div class="flex justify-between"><span class="text-gray-600">状态</span><span class="badge" :class="selectedRoom.check ? 'badge-danger' : (!selectedRoom.clean ? 'badge-warning' : 'badge-success')">{{ selectedRoom.status }}</span></div>
-                            <div v-if="selectedRoom.occupant" class="flex justify-between"><span class="text-gray-600">住客</span><span>{{ selectedRoom.occupant.name }} ({{ selectedRoom.occupant.id_card }})</span></div>
-                        </div>
-                        <div class="space-y-2">
-                            <button v-if="!selectedRoom.check && !selectedRoom.clean" @click="markClean" class="btn btn-success w-full">标记为已清洁</button>
-                            <button v-if="selectedRoom.check" @click="doCheckout" class="btn btn-danger w-full">办理退房</button>
-                            <button @click="showModal = false" class="btn btn-outline w-full">关闭</button>
-                        </div>
-                    </div>
-                </div>
+            <div class="page-heading split-heading">
+                <div><p class="eyebrow">运营管理</p><h1>房间管理</h1><p>查看房态，办理入住、退房和清洁交接。</p></div>
+                <button class="btn btn-primary" @click="openCheckin()">办理入住</button>
             </div>
+            <form class="list-filters" @submit.prevent="load(1)">
+                <label>楼栋<input type="search" v-model.trim="block" class="input" placeholder="全部楼栋，如 A"></label>
+                <label>房态<select v-model="status" class="input" @change="load(1)"><option value="">全部状态</option><option value="occupied">已入住</option><option value="available">空闲</option><option value="dirty">待清洁</option></select></label>
+                <button type="submit" class="btn btn-outline">筛选</button>
+            </form>
+            <LoadState :loading="loading" :error="error" :retry="load" :empty="!items.length ? '未找到符合条件的房间。' : ''">
+                <div class="room-grid">
+                    <button v-for="room in items" :key="room.id" class="card room-card" @click="openRoom(room)">
+                        <strong>{{ roomLabel(room) }}</strong><span class="badge" :class="roomBadge(room)">{{ room.status }}</span><span class="muted">{{ room.occupant?.name || '查看详情' }}</span>
+                    </button>
+                </div>
+                <Paging :pagination="pagination" @page="load"></Paging>
+            </LoadState>
+            <Modal v-if="modal === 'room'" :title="'房间 · ' + roomLabel(selected)" :busy="busy" @close="modal = ''">
+                <dl class="room-details">
+                    <div><dt>房态</dt><dd><span class="badge" :class="roomBadge(selected)">{{ selected.status }}</span></dd></div>
+                    <div v-if="selected.occupant"><dt>住客</dt><dd>{{ selected.occupant.name }}</dd></div>
+                </dl>
+                <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+                <div class="toolbar dialog-actions">
+                    <button class="btn btn-outline" :disabled="busy" @click="modal = ''">关闭</button>
+                    <button v-if="!selected.check && selected.clean" class="btn btn-primary" @click="openCheckin(selected)">为此房间办理入住</button>
+                    <button v-else-if="!selected.check" class="btn btn-success" :disabled="busy" @click="markClean">标记为已清洁</button>
+                    <button v-else-if="selected.occupant" class="btn btn-danger" @click="modal = 'checkout'">办理退房</button>
+                </div>
+            </Modal>
+            <Modal v-if="modal === 'checkin'" title="办理入住" :busy="busy" @close="modal = ''">
+                <p class="muted mb-4">{{ selected ? '指定房间：' + roomLabel(selected) : '系统将自动分配空闲且已清洁的房间。' }}</p>
+                <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+                <form class="form-stack" @submit.prevent="checkin">
+                    <fieldset class="choice-group"><legend>入住人</legend>
+                        <label class="check-label"><input v-model="newGuest" type="radio" name="guest-type" :value="false"> 已有账号</label>
+                        <label class="check-label"><input v-model="newGuest" type="radio" name="guest-type" :value="true"> 新建住客</label>
+                    </fieldset>
+                    <label>{{ newGuest ? '身份证号' : '身份证号 / 账号' }}<input v-model.trim="form.id_card" autocomplete="off" :pattern="newGuest ? idPattern : null" :title="newGuest ? '请输入中国大陆 18 位身份证号' : null" required class="input" autofocus></label>
+                    <template v-if="newGuest">
+                        <label>姓名<input v-model.trim="form.name" required class="input"></label>
+                        <label>初始密码<input v-model="form.password" type="password" autocomplete="new-password" :pattern="passwordPattern" :title="passwordHint" required class="input"><small>{{ passwordHint }}</small></label>
+                        <label>手机号（选填）<input v-model.trim="form.phone" type="tel" :pattern="phonePattern" maxlength="11" title="请输入有效的 11 位手机号" class="input"></label>
+                        <label>团号（选填）<input v-model.number="form.group_number" type="number" class="input"></label>
+                    </template>
+                    <div class="toolbar dialog-actions"><button type="button" class="btn btn-outline" :disabled="busy" @click="modal = ''">取消</button><button type="submit" class="btn btn-primary" :disabled="busy">{{ busy ? '办理中…' : '确认入住' }}</button></div>
+                </form>
+            </Modal>
+            <Modal v-if="modal === 'checkout'" title="确认退房" :busy="busy" @close="modal = ''">
+                <p>确定为「{{ selected.occupant.name }}」办理退房？房间随后将进入待清洁状态。</p>
+                <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+                <div class="toolbar dialog-actions"><button class="btn btn-outline" :disabled="busy" autofocus @click="modal = 'room'">取消</button><button class="btn btn-danger" :disabled="busy" @click="checkout">{{ busy ? '办理中…' : '确认退房' }}</button></div>
+            </Modal>
         </Layout>
     `,
     setup() {
-        const rooms = ref([]); const loading = ref(true); const blockFilter = ref(''); const statusFilter = ref('');
-        const showModal = ref(false); const selectedRoom = ref({});
-        const showCheckinModal = ref(false); const checking = ref(false);
-        const checkinForm = reactive({ id_card: '', name: '', phone: '', group_number: '' });
-        const loadRooms = async () => {
-            loading.value = true;
-            try { const params = new URLSearchParams(); if (blockFilter.value) params.set('block', blockFilter.value); if (statusFilter.value) params.set('status', statusFilter.value); const data = await api.get('/admin/rooms?' + params.toString()); rooms.value = data.rooms || []; }
-            catch (e) { console.error(e); }
-            finally { loading.value = false; }
+        const block = ref(''), status = ref('');
+        const list = usePagedList('/admin/rooms', 'rooms', () => ({ block: block.value, status: status.value }));
+        const selected = ref(null), modal = ref(''), busy = ref(false), newGuest = ref(false), formError = ref('');
+        const form = reactive({ id_card: '', name: '', password: '', phone: '', group_number: '' });
+        const roomBadge = room => room.check ? 'badge-danger' : room.clean ? 'badge-success' : 'badge-warning';
+        const openRoom = room => { selected.value = room; formError.value = ''; modal.value = 'room'; };
+        const openCheckin = (room = null) => {
+            selected.value = room;
+            newGuest.value = false;
+            Object.assign(form, { id_card: '', name: '', password: '', phone: '', group_number: '' });
+            formError.value = '';
+            modal.value = 'checkin';
         };
-        const selectRoom = (room) => { selectedRoom.value = room; showModal.value = true; };
-        const doCheckin = async () => {
-            if (!checkinForm.id_card) { showToast('请输入身份证号', 'error'); return; }
-            checking.value = true;
+        const mutate = async request => {
+            busy.value = true;
+            formError.value = '';
             try {
-                const data = await api.post('/admin/checkin', JSON.stringify(checkinForm), { headers: { 'Content-Type': 'application/json' } });
-                if (data.error) showToast(data.msg, 'error');
-                else { showToast(data.msg); showCheckinModal.value = false; Object.assign(checkinForm, { id_card: '', name: '', phone: '', group_number: '' }); await loadRooms(); }
-            } catch (e) { showToast(e.msg || '操作失败', 'error'); }
-            finally { checking.value = false; }
+                const { msg } = await request();
+                modal.value = '';
+                showToast(msg);
+                await list.load();
+            } catch (e) { formError.value = e.msg; }
+            finally { busy.value = false; }
         };
-        const markClean = async () => {
-            try { const data = await api.put('/admin/rooms/' + selectedRoom.value.id, JSON.stringify({ clean: true }), { headers: { 'Content-Type': 'application/json' } }); if (data.error) showToast(data.msg, 'error'); else { showToast('已标记为清洁'); showModal.value = false; await loadRooms(); } }
-            catch (e) { showToast(e.msg || '操作失败', 'error'); }
+        const checkin = () => {
+            const payload = newGuest.value ? { ...form, group_number: form.group_number === '' ? null : form.group_number } : { id_card: form.id_card };
+            if (selected.value) payload.room_id = selected.value.id;
+            return mutate(() => api.post('/admin/checkin', payload));
         };
-        const doCheckout = async () => {
-            if (!selectedRoom.value.occupant) return;
-            if (!confirm('确定为 ' + selectedRoom.value.occupant.name + ' 办理退房？')) return;
-            try {
-                const data = await api.post('/admin/checkout', JSON.stringify({ user_id: selectedRoom.value.occupant.id }), { headers: { 'Content-Type': 'application/json' } });
-                if (data.error) showToast(data.msg, 'error'); else { showToast(data.msg); showModal.value = false; await loadRooms(); }
-            } catch (e) { showToast(e.msg || '操作失败', 'error'); }
-        };
-        onMounted(loadRooms);
-        return { rooms, loading, blockFilter, statusFilter, showModal, selectedRoom, showCheckinModal, checking, checkinForm, loadRooms, selectRoom, doCheckin, markClean, doCheckout };
+        const markClean = () => mutate(() => api.put('/admin/rooms/' + selected.value.id, { clean: true }));
+        const checkout = () => mutate(() => api.post('/admin/checkout', { user_id: selected.value.occupant.id }));
+        onMounted(() => list.load(1));
+        return { ...list, block, status, selected, modal, busy, newGuest, formError, form, roomLabel, roomBadge, openRoom, openCheckin,
+            checkin, markClean, checkout, idPattern, phonePattern, passwordPattern, passwordHint };
     }
 };
 
@@ -1355,45 +1309,76 @@ const ErrorPage = {
 };
 
 // ==================== 路由配置 ====================
+const protectedRoute = (path, component, title, roles) => ({ path, component, meta: { title, roles, requiresAuth: true } });
 const routes = [
-    { path: '/', component: Home, meta: { requiresAuth: true } },
-    { path: '/login', component: Login, meta: { guest: true } },
-    { path: '/register', component: Register, meta: { guest: true } },
-    { path: '/checkin', component: Checkin, meta: { requiresAuth: true } },
-    { path: '/service', component: Service, meta: { requiresAuth: true } },
-    { path: '/change-password', component: ChangePassword, meta: { requiresAuth: true } },
-    { path: '/notice', component: Notice, meta: { requiresAuth: true } },
-    { path: '/manage/clean', component: ServiceManage, meta: { requiresAuth: true } },
-    { path: '/manage/medical', component: ServiceManage, meta: { requiresAuth: true } },
-    { path: '/group', component: Group, meta: { requiresAuth: true } },
-    { path: '/service-history', component: ServiceHistory, meta: { requiresAuth: true } },
-    { path: '/profile', component: Profile, meta: { requiresAuth: true } },
-    { path: '/admin/dashboard', component: AdminDashboard, meta: { requiresAuth: true } },
-    { path: '/admin/users', component: AdminUsers, meta: { requiresAuth: true } },
-    { path: '/admin/rooms', component: AdminRooms, meta: { requiresAuth: true } },
-    { path: '/admin/notices', component: AdminNotices, meta: { requiresAuth: true } },
-    { path: '/admin/services', component: AdminServices, meta: { requiresAuth: true } },
-    { path: '/cleaner', component: CleanerDashboard, meta: { requiresAuth: true } },
-    { path: '/:pathMatch(.*)*', component: ErrorPage },
+    protectedRoute('/', Home, '住宿首页', [0]),
+    { path: '/login', component: Login, meta: { title: '登录账户', guest: true } },
+    { path: '/register', alias: '/regist', component: Register, meta: { title: '注册住客账户', guest: true } },
+    protectedRoute('/checkin', Checkin, '入住 / 退房', [0]),
+    protectedRoute('/service', Service, '服务请求', [0]),
+    protectedRoute('/change-password', ChangePassword, '修改密码'),
+    protectedRoute('/notice', Notice, '酒店公告'),
+    protectedRoute('/manage/clean', ServiceManage, '清洁管理', [1, 10]),
+    protectedRoute('/manage/medical', ServiceManage, '医疗管理', [2, 10]),
+    protectedRoute('/group', Group, '团员管理', [0]),
+    protectedRoute('/service-history', ServiceHistory, '服务记录', [0, 1, 2]),
+    protectedRoute('/profile', Profile, '个人资料'),
+    { path: '/admin', redirect: '/admin/dashboard' },
+    protectedRoute('/admin/dashboard', AdminDashboard, '数据总览', [10]),
+    protectedRoute('/admin/users', AdminUsers, '用户管理', [10]),
+    protectedRoute('/admin/rooms', AdminRooms, '房间管理', [10]),
+    protectedRoute('/admin/notices', AdminNotices, '公告管理', [10]),
+    protectedRoute('/admin/services', AdminServices, '服务记录', [10]),
+    protectedRoute('/cleaner', CleanerDashboard, '清洁工作台', [1]),
 ];
+const legacyAliases = {
+    '/user': '/', '/user/regist': '/register', '/user/changepw': '/change-password', '/user/checkout': '/checkin',
+    '/user/checkgroup': '/group', '/user/checkclean': '/manage/clean', '/user/checkmedical': '/manage/medical', '/user/logout': '/'
+};
+for (const { path } of routes.slice()) {
+    if (path !== '/') legacyAliases['/user' + path] = path;
+}
+for (const [path, redirect] of Object.entries(legacyAliases)) routes.push({ path, redirect });
+routes.push({ path: '/:pathMatch(.*)*', component: ErrorPage, meta: { title: '页面不存在' } });
 
-const router = createRouter({ history: createWebHistory(), routes });
-
-router.beforeEach(async (to, from, next) => {
-    if (!store.user && to.meta.requiresAuth) {
-        store.setLoading(true);
-        const success = await store.fetchUser();
-        store.setLoading(false);
-        if (!success) return next('/login');
+const router = createRouter({
+    history: createWebHistory(), routes,
+    scrollBehavior: (_to, _from, saved) => saved || { top: 0 }
+});
+let sessionChecked = false;
+router.beforeEach(async to => {
+    if (!sessionChecked && (to.meta.requiresAuth || to.meta.guest)) {
+        store.loading = true;
+        try { await store.fetchUser(); sessionChecked = true; }
+        catch (e) { showToast(e.msg, 'error'); }
+        finally { store.loading = false; }
     }
-    if (store.user && to.meta.guest) return next('/');
-    if (to.meta.requiresAuth && !store.user) return next('/login');
-    next();
+    if (to.meta.requiresAuth && !store.user) return { path: '/login', query: { redirect: to.fullPath } };
+    if (store.user && to.meta.guest) return roleHome(store.user.role);
+    if (to.meta.roles && !to.meta.roles.includes(store.user?.role)) {
+        if (to.path !== '/') showToast('当前账户无权访问该页面', 'error');
+        return roleHome(store.user.role);
+    }
+});
+router.afterEach((to, _from, failure) => {
+    if (failure) return;
+    document.title = to.meta.title + ' · 酒店管理系统';
+    nextTick(() => document.getElementById('main-content')?.focus({ preventScroll: true }));
+});
+handleUnauthorized(() => {
+    if (!store.user) return;
+    const current = router.currentRoute.value;
+    store.setUser(null);
+    showToast('登录已过期，请重新登录', 'error');
+    router.replace({ path: '/login', query: { redirect: current.fullPath } });
 });
 
 // ==================== 创建应用 ====================
 const app = createApp({ setup() { return { store }; } });
-app.config.globalProperties.store = store;
 app.component('Layout', Layout);
+app.component('AuthShell', AuthShell);
+app.component('Modal', Modal);
+app.component('LoadState', LoadState);
+app.component('Paging', Paging);
 app.use(router);
 app.mount('#app');

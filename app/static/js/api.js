@@ -5,55 +5,58 @@ const api = axios.create({
     timeout: 10000,
 });
 
-api.put = function(url, data, config) {
-    return api({ method: 'put', url, data, ...config });
-};
+const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+let csrfRefresh;
 
-api.delete = function(url, config) {
-    return api({ method: 'delete', url, ...config });
-};
+function refreshCsrfToken(previousToken) {
+    if (csrfRefresh) return csrfRefresh;
+    if (csrfMeta.content !== previousToken) return Promise.resolve();
+    csrfRefresh = api.get('/csrf').then(({ csrf_token }) => {
+        csrfMeta.content = csrf_token;
+    }).finally(() => { csrfRefresh = null; });
+    return csrfRefresh;
+}
 
-// 请求拦截器 - 添加 CSRF Token
 api.interceptors.request.use(config => {
-    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
-    if (csrfToken) {
-        config.headers['X-CSRFToken'] = csrfToken;
+    if (!['get', 'head', 'options'].includes(config.method)) {
+        config.headers.set('X-CSRFToken', csrfMeta.content);
     }
     return config;
 });
 
+let onUnauthorized;
+function handleUnauthorized(callback) {
+    onUnauthorized = callback;
+}
 // 响应拦截器
 api.interceptors.response.use(
-    response => response.data,
-    error => {
-        const msg = error.response?.data?.msg || '网络错误，请稍后重试';
-        return Promise.reject({ error: true, msg });
+    ({ data }) => {
+        if (data?.error === true) return Promise.reject(data);
+        return data;
+    },
+    async error => {
+        const { response, config } = error;
+        const status = response?.status;
+        const payload = response?.data;
+        if (status === 400 && payload?.code === 'csrf_failed' && !config.csrfRetried) {
+            config.csrfRetried = true;
+            await refreshCsrfToken(config.headers.get('X-CSRFToken'));
+            return api(config);
+        }
+        if (status === 401) onUnauthorized?.();
+        throw { error: true, status, code: payload?.code, msg: payload?.msg || '暂时无法连接，请稍后重试' };
     }
 );
-
-// 工具函数
-function objectToFormData(obj) {
-    const formData = new FormData();
-    for (const key in obj) {
-        if (obj[key] !== null && obj[key] !== undefined) {
-            formData.append(key, obj[key]);
-        }
-    }
-    return formData;
-}
 
 // Toast 通知
 function showToast(message, type = 'success') {
     const container = document.getElementById('toast-container') || createToastContainer();
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
-    toast.textContent = message;
+    toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
     container.appendChild(toast);
-    
-    setTimeout(() => {
-        toast.style.animation = 'slideOut 0.3s ease forwards';
-        setTimeout(() => toast.remove(), 300);
-    }, 3000);
+    toast.textContent = message;
+    setTimeout(() => toast.remove(), type === 'error' ? 6500 : 3500);
 }
 
 function createToastContainer() {
